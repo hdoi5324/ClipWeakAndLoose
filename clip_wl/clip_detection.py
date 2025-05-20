@@ -20,27 +20,100 @@ from torchvision import transforms
 
 from transformers import CLIPProcessor, CLIPModel, CLIPVisionModel, CLIPConfig
 import clip
-import open_clip
+#import open_clip
 import torch
 import requests
 
 access_token = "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"
 
-# define processor and model
-device = "cuda" if torch.cuda.is_available() else "cpu"
+def get_clip_model(access_token, model_id="openai/clip-vit-base-patch32"):
+    # define processor and model
+    device = "cuda" if torch.cuda.is_available() else "cpu"
 
-# CLIPModel
-model_id = "openai/clip-vit-base-patch32"
-model = CLIPModel.from_pretrained(model_id, token=access_token)
-processor = CLIPProcessor.from_pretrained(model_id, token=access_token)
-
-# clip model
-#model, preprocess = clip.load("RN50", device=device)
-
-model.to(device)
-print(device)
+    # CLIPModel
+    model = CLIPModel.from_pretrained(model_id, token=access_token)
+    processor = CLIPProcessor.from_pretrained(model_id, token=access_token)
+    model.to(device)
+    return model, processor, device
 
 
+
+
+
+def get_surrounding_patch_coords(img_array, x, y, stride=16, patch_range=[48, 256, 24]):
+    patch_coordinates=[]
+    for patch_size in range(patch_range[0], patch_range[1], patch_range[2]):
+    # window slides from top to bottom
+        steps = patch_size//stride
+        for Y in range(steps):
+            # window slides from left to right
+            for X in range(steps):
+                # initialize an empty big_patch array
+                x0 = max(x - (steps-X)*stride, 0)
+                y0 = max(y - (steps-Y)*stride, 0)
+                x1 = min(x + X*stride, img_array.shape[1])
+                y1 = min(y + Y*stride, img_array.shape[0])
+                coords = [x0, y0, x1, y1]
+                patch_coordinates.append([int(c) for c in coords])
+
+    return patch_coordinates
+
+def get_patch_img(img_array, x0, y0, x1, y1):
+    return img_array[
+             y0:y1,
+             x0:x1,
+             :]
+
+
+
+
+def clip_bbox_from_point(img_array, x, y, model, processor, pos_prompts, neg_prompts, stride=16, patch_range=[24, 256, 48], name="", image_dir="./outputs"):
+
+    # generate patches to iterate through
+    scores = []
+    classes = pos_prompts + neg_prompts
+    #img_array = np.array(image)
+    trial_patch_coords = get_surrounding_patch_coords(img_array, x, y, stride=stride, patch_range=patch_range)
+    for coords in tqdm(trial_patch_coords):
+        img = get_patch_img(img_array, coords[0], coords[1], coords[2], coords[3])
+        #img = Image.open(p).convert("RGB")
+        # img = transform(img)
+        inputs = processor(
+            images=img,  # image trasmitted to the model
+            return_tensors="pt",  # return pytorch tensor
+            text=classes,  # text trasmitted to the model
+            padding=True
+        ).to(model.device)  # move to device if possible
+
+        score = model(**inputs).logits_per_image  # .item()
+
+        # score = torch.mean(score[:,:len(prompts)]).item()  # apply softmax to get probabilities
+        prob = torch.tensor(
+            [torch.mean(score[:, :len(pos_prompts)], dim=1), torch.mean(score[:, len(pos_prompts):], dim=1)]).unsqueeze(
+            dim=0).softmax(dim=1)
+        score = prob[0][0].item()
+        # sum up similarity scores
+        scores.append(score)
+
+    scores = np.array(scores)
+    idx_max = np.argmax(scores)
+
+
+    if len(name) > 0: # use name to indicate whether to save this image
+        k = 3
+        p_sz = 3
+        top_k_indices = np.argsort(scores)[-k:][::-1]
+        bottom_k_indices = np.argsort(scores)[:k][::-1]
+        images = []
+        headings = []
+        img_array[y - p_sz:y + p_sz, x - p_sz:x + p_sz, :] = [0, 255, 0]
+        for idx in np.hstack([top_k_indices, bottom_k_indices]):
+            patch_img = get_patch_img(img_array, trial_patch_coords[idx][0], trial_patch_coords[idx][1], trial_patch_coords[idx][2], trial_patch_coords[idx][3])
+            images.append(patch_img) #.convert("RGB"))
+            headings.append(f"{scores[idx]:.2f}")
+        joined_image = join_images_horizontally_with_headings(images, headings)
+        joined_image.save(os.path.join(image_dir, f"point2box_{name}.jpg"))
+    return trial_patch_coords[idx_max], scores[idx_max]
 
 
 def generate_caption(image_path, model, device):
@@ -185,6 +258,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 def join_images_horizontally_with_headings(images, headings, text_height=16):
     # Determine the maximum height among all images
+    images = [Image.fromarray(img) for img in images]
     max_height = max(img.height for img in images)
     
     # Load a default font
@@ -221,19 +295,27 @@ def join_images_horizontally_with_headings(images, headings, text_height=16):
     return new_image
 
 
+if False:
 
-p = "PR_20110615_074245_676_LC16.jpg"
-dataset_dir = "./datasets/redcup"
-image_paths = sorted(glob(os.path.join(dataset_dir, "PR*")))
-transform = transforms.ToTensor()
+    p = "PR_20110615_074245_676_LC16.jpg"
+    dataset_dir = "./datasets/redcup"
+    image_paths = sorted(glob(os.path.join(dataset_dir, "PR*")))
+    transform = transforms.ToTensor()
 
-red_cup_prompts = [" red pink heart shaped object in most of the picture", "a red pink frosted doughnut in most of the picture", "a pink frisbee in most of the picture", " a red disc with a hole in the middle in most of the picture"]
-coral_prompts = ["only Orange branch like coral with nothing else", "only orange branches in most of the picture over some sand", "only orange coral sticks in most of the picture"]
-neg_classes = ["sandy rocky surface", "sand and rock surface with some debris", "a blurry photo with part of some stuff in it"]
-pos_classes = red_cup_prompts
-classes = pos_classes + neg_classes
+    red_cup_prompts = [" red pink heart shaped object in most of the picture", "a red pink frosted doughnut in most of the picture", "a pink frisbee in most of the picture", " a red disc with a hole in the middle in most of the picture"]
+    coral_prompts = ["only Orange branch like coral with nothing else", "only orange branches in most of the picture over some sand", "only orange coral sticks in most of the picture"]
+    neg_classes = ["sandy rocky surface", "sand and rock surface with some debris", "a blurry photo with part of some stuff in it"]
+    pos_classes = red_cup_prompts
+    classes = pos_classes + neg_classes
+
+    model, processor, device = get_clip_model(access_token)
+
+    # clip model
+    #model, preprocess = clip.load("RN50", device=device)
+
+    print(device)
 ## Heatmap for prompt
-if True:
+if False:
     for p in image_paths:   
         img = Image.open(p).convert("RGB")
         img = transform(img)
