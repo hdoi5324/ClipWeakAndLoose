@@ -12,13 +12,17 @@ from sqapi.media import SQMediaObject
 
 import torch
 
-from clip_wl.clip_detection import clip_bbox_from_point, get_clip_model
+from clip_wl.clip_detection import ClipPointFactory
+from bots.clip_point2bbox_bot.loose_squidle_data import LooseSquidleData
+from coco_mapping.generate_coco_annotations import generate_coco_annotations
+
+from scipy.ndimage import label, find_objects
 
 CLIP_MODEL_ID = "openai/clip-vit-base-patch32"
 
 
 class ClipPoint2BBox(Annotator):
-    def __init__(self, pos_class: int, pos_prompts: list, neg_prompts: list, model_access_token, cache_dir="./outputs/squidle_cache", **annotator_args):
+    def __init__(self, pos_class: int, coco_mapping: str, pos_prompts: list, neg_prompts: list, model_access_token, coco_dir="./outputs", cache_dir="./outputs/squidle_cache", **annotator_args):
         """
         RandoBOT automated annotator
         An example of an automated labelling bot that selects random class labels to assign to points.
@@ -26,20 +30,46 @@ class ClipPoint2BBox(Annotator):
         Machine Learning algorithm for label suggestions.
         """
         super().__init__(**annotator_args)
-        self.pos_prompts = pos_prompts
-        self.neg_prompts = neg_prompts
-        self.pos_class = pos_class
-        self.model_access_token = model_access_token
+        
+        self.clipper = ClipPointFactory(pos_class, pos_prompts, neg_prompts, model_access_token=model_access_token)
 
         self.cache_dir = cache_dir
+        self.coco_dir = coco_dir
+        self.heatmap_cache = {}
         os.makedirs(self.cache_dir, exist_ok=True)
+        
+        self.cropped_data = []
+        os.makedirs(self.coco_dir, exist_ok=True)
+        self.coco_factory = LooseSquidleData(squidle_class_id=pos_class, 
+                                             coco_mapping=coco_mapping,
+                                             output_dir=coco_dir)
 
-        # Load Clip model
-        self.device = "cuda" if torch.cuda.is_available() else "cpu"
 
-        # CLIPModel
-        self.model, self.processor, self.device = get_clip_model(model_id=CLIP_MODEL_ID, access_token=model_access_token)
+    def process_annotation_set(self, original_annotation_set):
+        """
 
+        :param original_annotation_set:
+        :return:
+        """
+        self.code2label = self.get_label_mappings(original_annotation_set)
+        if self.non_supplementary:
+            annotation_set = original_annotation_set
+        else:
+            annotation_set = self.create_supplemental_annotation_set(parent_data=original_annotation_set)
+            
+        # CHANGE HERE
+        self.coco_factory.setup_directories(f"loose_{annotation_set['id']}")
+        # END CHANGE
+        
+        counts = self.annotate_media_list(annotation_set)
+        
+        ## CHANGE HERE
+        generate_coco_annotations(self.coco_factory, self.coco_factory.annotation_path, self.coco_factory.coco_mapping_list)  
+        ## END CHANGE
+        
+        return counts
+    
+  
     def get_image_name(self, url):
         img_name = os.path.split(url)
         if len(img_name[1]) == 0:
@@ -72,7 +102,7 @@ class ClipPoint2BBox(Annotator):
 
         return [[xmin, ymin], [xmin, ymax], [xmax, ymax], [xmax, ymin], [xmin, ymin]]
 
-    def process_point(self, point, mediaobj, annotation_set_id):
+    def process_point(self, point, mediaobj, annotation_set_id, heatmap_patch=16):
         point_id = point.get("id")
         plgn = point.get("data", {}).get("polygon")
         t = point.get('t')
@@ -81,28 +111,28 @@ class ClipPoint2BBox(Annotator):
         # if already a polygon, but not a bounding box, leave it out
         if not is_bbox and (isinstance(plgn, list) and len(plgn) >= 3):
             return
+        
+        img = self.get_img(mediaobj, cache_dir=self.cache_dir)
+        img_array = np.array(img)
+
 
         new_points = []
         x = point.get('x')
         y = point.get('y')
         t = point.get('t')
-        if point['annotations'][0]['label_id'] == self.pos_class and x is not None and y is not None:
-            # Get bounding box
-            img = self.get_img(mediaobj, cache_dir=self.cache_dir)
-
-            # Get pixel location
-
-            img_array = np.array(img)
+        if point['annotations'][0]['label_id'] == self.clipper.pos_class and x is not None and y is not None:
             x_px, y_px = int(x * img.width), int(y * img.height)
-            bbox, likelihood = clip_bbox_from_point(img_array,
-                                                    x=x_px,
-                                                    y=y_px,
-                                                    model=self.model,
-                                                    processor=self.processor,
-                                                    pos_prompts=self.pos_prompts,
-                                                    neg_prompts=self.neg_prompts,
-                                                    name=f"{self.get_image_name(mediaobj.url)}_{x_px}_{y_px}")
-
+            do_simple = False
+            if do_simple:
+                bbox, likelihood = self.clipper.clip_bbox_from_point_simple(img_array,
+                                                        x=x_px,
+                                                        y=y_px,
+                                                        suffix=f"{self.get_image_name(mediaobj.url)}_{x_px}_{y_px}")
+            else:
+                bbox, likelihood = self.clipper.clip_bbox_from_point_local_heatmap(img_array, 
+                                                                                   x_px, 
+                                                                                   y_px, 
+                                                                                   suffix=f"{self.get_image_name(mediaobj.url)[:-4]}_{x_px}_{y_px}")
             polygon = self.tensor2polygon(bbox)
             plgn = [[p[1]*img.width + y_px, p[0]*img.height + x_px] for p in plgn]
             data = dict(pixels=dict(polygon=polygon, width=mediaobj.width, height=mediaobj.height))
@@ -112,20 +142,16 @@ class ClipPoint2BBox(Annotator):
                 except Exception as e:
                     print(f"Error: {e}")
                     pass
+                
+            # Let's create a heatmap if necssary and a crop with bbox annotation
+            if mediaobj.url not in self.heatmap_cache:
+                heatmap = self.clipper.generate_heatmap(img, patch_size=heatmap_patch, suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
+                self.heatmap_cache[mediaobj.url] = heatmap
+            else:
+                heatmap = self.heatmap_cache[mediaobj.url]
+            loose_crop, other_boxes = self.clipper.large_crop_around_point(heatmap, x_px, y_px, heatmap_patch_size=heatmap_patch)
+            self.coco_factory.add_weak_loose_training(mediaobj, point, bbox, polygon, loose_crop, other_boxes)
 
-            ## todo: this isn't quite right?
-            #p = self.create_annotation_label_point_px(
-            #    str(self.pos_class),
-            #    row=y,
-            #    col=x,
-            #    t=t,
-            #    likelihood=likelihood,
-            #    polygon=polygon,
-            #    width=mediaobj.width,
-            #    height=mediaobj.height,
-            #    comment=""
-            #)
-            #new_points.append(p)
 
     def get_img(self, mediaobj, cache_dir=None):
         img = None

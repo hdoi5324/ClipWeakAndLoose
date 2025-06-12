@@ -7,14 +7,19 @@ model_url: null                                 # this bot just randomly picks l
 label_map_file: clip_label_map.json   # the path to the label_map file (relative to this yaml file)
 bot_parameters:                                 # parameters passed directly to the bot class, in this case RandoBOT
   prob_thresh: 0.2                              # probability threshold for submitted labels, only submitted if p > prob_thresh
-  non_supplementary: false                      # creating a supplementary set (with suggestions) instead of label directly
+  non_supplementary: true                      # creating a supplementary set (with suggestions) instead of label directly
   email_results: false                          # whether to email annotation_set owner upon completion
   model_access_token: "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"
   pos_class: 7111
-  pos_prompts: [" red pink heart shaped object in most of the picture", "a red pink frosted doughnut in most of the picture", "a pink frisbee in most of the picture", " a red disc with a hole in the middle in most of the picture"]
-  neg_prompts: ["sandy rocky surface", "sand and rock surface with some debris", "a blurry photo with part of some stuff in it"]
-  #model_config: models/hdoig/clip_point2bbox_bot/Base-RCNN-FPN.yaml # Detectron2 config file
-  verbosity: 3  # 1,2,3                        # level of output on cli during execution
+  coco_mapping: "Red Cup Smooth"
+  pos_prompts: ["a photo from above tightly cropped around a red pink heart shaped object", 
+                "a photo from above tightly cropped around a red pink frosted doughnut", 
+                "a photo from above tightly cropped around a purple pink frisbee", 
+                "a photo from above tightly cropped around a purple red disc with a hole in the middle"]
+  neg_prompts: ["a photo of a sandy rocky surface", 
+                "a photo of sand and rock surface with some debris", 
+                "a blurry photo with part of some stuff in it"]
+  verbosity: 2  # 1,2,3                        # level of output on cli during execution
 metadata:                                       # metadata to attach to the supplementary annotation_set
   version: 0.1                                  # ML model version
   architecture: CLIP                            # ML bot architecture
@@ -26,8 +31,6 @@ properties:                                     # information about what this mo
   active_learning: false                        # implements active learning
   is_full_bio_score: false                      # scoring resolution, using the full label scheme, or targeted
   is_real_science: false                        # is intended for real science, or just experimental
-api_key: 71d4d92dcea8391bec807c36ee8c77e7443e1a44f703d274168b9347
-host: "https://squidle.org"
 annotation_set_parameters:
 #  user_group_id: 357
   annotation_set_id: "13249"

@@ -16,7 +16,8 @@ import matplotlib.patches as patches
 from PIL import Image
 import matplotlib.pyplot as plt
 from torchvision import transforms
-        
+from scipy.ndimage import label, find_objects
+       
 
 from transformers import CLIPProcessor, CLIPModel, CLIPVisionModel, CLIPConfig
 import clip
@@ -24,20 +25,247 @@ import clip
 import torch
 import requests
 
-access_token = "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"
-
-def get_clip_model(access_token, model_id="openai/clip-vit-base-patch32"):
-    # define processor and model
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-
-    # CLIPModel
-    model = CLIPModel.from_pretrained(model_id, token=access_token)
-    processor = CLIPProcessor.from_pretrained(model_id, token=access_token)
-    model.to(device)
-    return model, processor, device
+ACCESS_TOKEN = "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"
+MODEL_ID = "openai/clip-vit-base-patch32"
 
 
+class ClipPointFactory():
+    def __init__(self, pos_class: int, pos_prompts: list, neg_prompts: list, model_access_token=ACCESS_TOKEN, model_id=MODEL_ID):
+        self.model, self.processor, self.device = self.get_clip_model(model_access_token, model_id)
+    
+        self.pos_class = pos_class
+        self.neg_prompts = neg_prompts
+        self.pos_prompts = pos_prompts
+        
+    def get_clip_model(self, access_token, model_id=MODEL_ID):
+        # define processor and model
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    
+        # CLIPModel
+        model = CLIPModel.from_pretrained(model_id, token=access_token)
+        processor = CLIPProcessor.from_pretrained(model_id, token=access_token)
+        model.to(device)
+        return model, processor, device
 
+    def clip_bbox_from_point_simple(self, img_array, x, y, stride=16, patch_range=[24, 256, 48], suffix="", image_dir="./outputs"):
+    
+        # generate patches to iterate through
+        scores = []
+        classes = self.pos_prompts + self.neg_prompts
+        #img_array = np.array(image)
+        trial_patch_coords = get_surrounding_patch_coords(img_array, x, y, stride=stride, patch_range=patch_range)
+        for coords in tqdm(trial_patch_coords):
+            img = get_patch_img(img_array, coords[0], coords[1], coords[2], coords[3])
+            #img = Image.open(p).convert("RGB")
+            # img = transform(img)
+            inputs = processor(
+                images=img,  # image trasmitted to the model
+                return_tensors="pt",  # return pytorch tensor
+                text=classes,  # text trasmitted to the model
+                padding=True
+            ).to(model.device)  # move to device if possible
+    
+            score = model(**inputs).logits_per_image  # .item()
+    
+            # score = torch.mean(score[:,:len(prompts)]).item()  # apply softmax to get probabilities
+            prob = torch.tensor(
+                [torch.mean(score[:, :len(self.pos_prompts)], dim=1), torch.mean(score[:, len(self.pos_prompts):], dim=1)]).unsqueeze(
+                dim=0).softmax(dim=1)
+            score = prob[0][0].item()
+            # sum up similarity scores
+            scores.append(score)
+    
+        scores = np.array(scores)
+        idx_max = np.argmax(scores)
+    
+    
+        if len(suffix) > 0: # use suffix to indicate whether to save this image
+            k = 3
+            p_sz = 3
+            top_k_indices = np.argsort(scores)[-k:][::-1]
+            bottom_k_indices = np.argsort(scores)[:k][::-1]
+            images = []
+            headings = []
+            img_array[y - p_sz:y + p_sz, x - p_sz:x + p_sz, :] = [0, 255, 0]
+            for idx in np.hstack([top_k_indices, bottom_k_indices]):
+                patch_img = get_patch_img(img_array, trial_patch_coords[idx][0], trial_patch_coords[idx][1], trial_patch_coords[idx][2], trial_patch_coords[idx][3])
+                images.append(patch_img) #.convert("RGB"))
+                headings.append(f"{scores[idx]:.2f}")
+            joined_image = join_images_horizontally_with_headings(images, headings)
+            joined_image.save(os.path.join(image_dir, f"point2box_{suffix}.jpg"))
+        return trial_patch_coords[idx_max], scores[idx_max]
+
+    def clip_bbox_from_point_local_heatmap(self, img_array, x, y, heatmap_patch=16, n_heatmap_patch=16, stride=2, windows=[4,8], suffix="", image_dir="./outputs"):
+        big_patch_half = int(heatmap_patch * n_heatmap_patch / 2)
+        big_patch = img_array[max(0,y-big_patch_half):min(y+big_patch_half,img_array.shape[0]), max(0,x-big_patch_half):min(x+big_patch_half,img_array.shape[1]), :]
+        local_heatmap = self.generate_heatmap(big_patch, 
+                                              patch_size=heatmap_patch, 
+                                              windows=windows, 
+                                              stride=stride, 
+                                              image_dir=image_dir, 
+                                              suffix=suffix)
+        y_patch, x_patch = min(big_patch_half,y), min(big_patch_half,x)
+        bbox, likelihood = self.clip_bbox_from_point_heatmap(local_heatmap, 
+                                                             x_patch, 
+                                                             y_patch, 
+                                                             heatmap_patch_size=heatmap_patch,
+                                                             threshold=0.2)
+        bbox = [bbox[0]+x-big_patch_half, bbox[1]+y-big_patch_half, bbox[2]+x-big_patch_half, bbox[3]+y-big_patch_half]
+        bbox = [min(bbox[0], x), min(bbox[1], y), max(bbox[2], x), max(bbox[3], y)]
+        return bbox, likelihood
+    
+    def clip_bbox_from_point_heatmap(self, heatmap, x, y, heatmap_patch_size, threshold=0.3, suffix="", image_dir="./outputs"):
+        x, y = x//heatmap_patch_size, y//heatmap_patch_size
+        x, y = int(np.clip(0, heatmap.shape[1]-1, x)), int(np.clip(0, heatmap.shape[0]-1, y))
+        max_x, max_y = find_max_location(heatmap, x, y) #todo: better search for local high?
+        high = heatmap[max_y, max_x]
+        bboxes = self.get_bboxes_from_heatmap(heatmap, min(threshold, high))
+        if len(bboxes) == 0:
+            print(f"No bboxes found for {x}, {y}")
+            plt.imshow(heatmap)
+            plt.title(f"No bboxes found for {x}, {y}, threshold={threshold}, high={high}")
+            plt.savefig(os.path.join(image_dir, f"point2box_{suffix}.jpg"))
+            return [0,0,heatmap.shape[0]-1, heatmap.shape[1]-1], high
+        closest_bbox, _ = closest_bounding_box(bboxes, max_x, max_y) #xyxy
+        #closest_bbox[2] = closest_bbox[2] + 1 #todo: Not sure this is worth it
+        #closest_bbox[3] = closest_bbox[3] + 1
+        closest_bbox = [b*heatmap_patch_size for b in closest_bbox]
+        return closest_bbox, high
+    
+    def large_crop_around_point(self, heatmap, x, y, heatmap_patch_size, threshold=0.2):
+        x, y = x//heatmap_patch_size, y//heatmap_patch_size
+        bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=0.2)
+        closest_bbox, closest_index = closest_bounding_box(bboxes, x, y)
+        del bboxes[closest_index]
+        other_boxes = bboxes.copy()
+        print(f"{closest_bbox}, {closest_index}")
+        crop = find_max_crop_around_bbox(closest_bbox, bboxes, heatmap.shape[0], heatmap.shape[1])
+        crop = [c*heatmap_patch_size for c in crop]
+        other_boxes = [[c*heatmap_patch_size for c in bb] for bb in other_boxes]
+        return crop, other_boxes
+
+    def get_bboxes_from_heatmap(self, heatmap, threshold=0.2):
+        filtered_array = heatmap > threshold
+        labeled_array, num_features = label(filtered_array)
+        bounding_boxes = find_objects(labeled_array)
+        bounding_boxes = [[b[1].start, b[0].start, b[1].stop, b[0].stop] for b in bounding_boxes]
+        return bounding_boxes
+
+    def generate_heatmap(self, img: np.ndarray, patch_size=16, windows=[16], stride=1, image_dir="./outputs", suffix=""):
+        # build image patches for detection
+        transform = transforms.ToTensor()
+        img = transform(img)
+        img_patches = get_patches(img, patch_size)
+        heatmap = torch.zeros(img_patches.shape[1], img_patches.shape[2])
+        for w in windows:
+            heatmap += self.get_scores(img_patches, window=w, stride=stride, patch_size=patch_size)
+        heatmap = heatmap/len(windows)
+        
+        if len(suffix) > 0:
+            image = np.moveaxis(img.data.numpy(), 0, -1)
+            fig, ax = plt.subplots(1, 2, figsize=(15,5))
+            ax[0].imshow(image, aspect='auto')
+            im1 = ax[1].imshow(heatmap, cmap='jet', aspect='auto')
+            _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
+            fig.savefig(os.path.join(image_dir, f"heatmap_{suffix}.jpg"))
+        return heatmap.numpy()
+    
+    
+    def get_scores(self, img_patches, window=6, stride=1, patch_size=32, smooth_threshold=0.4):
+        # initialize scores and runs arrays
+        scores = torch.zeros(img_patches.shape[1], img_patches.shape[2])
+        runs = torch.ones(img_patches.shape[1], img_patches.shape[2])
+    
+        # iterate through patches
+        for Y in tqdm(range(0, img_patches.shape[1]-window+1, stride)):
+            for X in range(0, img_patches.shape[2]-window+1, stride):
+                # initialize array to store big patches
+                big_patch = torch.zeros(patch_size*window, patch_size*window, 3)
+                # get a single big patch
+                patch_batch = img_patches[0, Y:Y+window, X:X+window]
+                # iteratively build all big patches
+                for y in range(window):
+                    for x in range(window):
+                        big_patch[y*patch_size:(y+1)*patch_size, x*patch_size:(x+1)*patch_size, :] = patch_batch[y, x].permute(1, 2, 0)
+                classes = self.pos_prompts + self.neg_prompts
+                inputs = self.processor(
+                    images=big_patch, # image trasmitted to the model
+                    return_tensors="pt", # return pytorch tensor
+                    text=classes, # text trasmitted to the model
+                    padding=True,
+                    do_rescale=False
+                ).to(self.device) # move to device if possible
+            
+                score = self.model(**inputs).logits_per_image #.item()
+                
+                #score = torch.mean(score[:,:len(self.pos_prompts)]).item()  # apply softmax to get probabilities
+                prob = torch.tensor([torch.mean(score[:, :len(self.pos_prompts)], dim=1), torch.mean(score[:, len(self.pos_prompts):], dim=1)]).unsqueeze(dim=0).softmax(dim=1)
+                score = prob[0][0].item()
+                # sum up similarity scores
+                scores[Y:Y+window, X:X+window] += score
+                # calculate the number of runs 
+                runs[Y:Y+window, X:X+window] += 1
+        # calculate average scores
+        scores /= runs
+        # clip scores
+        #for _ in range(3):
+        #    scores = np.clip(scores-scores.mean(), 0, np.inf)
+        scores = np.clip(scores-smooth_threshold, 0, np.inf)
+        # normalize scores
+        scores = (scores - scores.min()) / (scores.max() - scores.min())
+        return scores
+
+def closest_bounding_box(boxes, x, y):
+    # From a list of bounding boxes in [x0, y0, x1, y1] format
+    # find the box closest to point x, y using euclidean distance
+    # to box centres.
+    boxes = np.array(boxes)
+    point = np.array((x, y))
+    centers = np.array([((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2) for bbox in boxes])
+    distances = np.linalg.norm(centers - point, axis=1)
+    closest_index = np.argmin(distances)
+    return boxes[closest_index], closest_index
+
+
+def check_bbox_overlap(box1, box2):
+    x0_1, y0_1, x1_1, y1_1 = box1
+    x0_2, y0_2, x1_2, y1_2 = box2
+    overlap_x0 = max(x0_1, x0_2)
+    overlap_y0 = max(y0_1, y0_2)
+    overlap_x1 = min(x1_1, x1_2)
+    overlap_y1 = min(y1_1, y1_2)
+    return overlap_x0 < overlap_x1 and overlap_y0 < overlap_y1
+
+
+def find_max_crop_around_bbox(tgt_bbox, other_boxes, img_height, img_width):
+    bounds = [0, 0, img_width-1, img_height-1]    
+    new_max_crop = [None] * 4
+    test_crop = tgt_bbox.copy()
+    test_crop = [c-1 for c in test_crop]
+    for loop in range(max(img_height, img_width)):
+        # Increase size of crop box on each side and check for overlaps with other boxes
+        for i, change in enumerate([-1, -1, 1, 1]):
+            if new_max_crop[i] is None:
+                test_crop[i] = test_crop[i] + change
+                indexes_overlapped = []
+                for j, bbox in enumerate(other_boxes):
+                    if check_bbox_overlap(test_crop, bbox):
+                        # Check if overlap is on the side we're testing (based on i)
+                        if (change < 0 and bbox[i+2] > test_crop[i]) or (change > 0 and bbox[i-2] < test_crop[i]):
+                            new_max_crop[i] = int(test_crop[i])
+                            indexes_overlapped += [j]
+                            print(f"New Max Crop Overlap: {new_max_crop}")
+                # Check if it's gone out of bounds.
+                if change < 0 and test_crop[i] < 0:
+                    new_max_crop[i] = 0
+                if change > 0 and test_crop[i] > bounds[i]:
+                    new_max_crop[i] = bounds[i]
+                # Remove new overlapping boxes carefully
+                other_boxes = [item for i, item in enumerate(other_boxes) if i not in indexes_overlapped]
+        if not any(x is None for x in new_max_crop):
+            break
+    print(f"Found max crop: {new_max_crop} in {loop} iterations.")
+    return new_max_crop
 
 
 def get_surrounding_patch_coords(img_array, x, y, stride=16, patch_range=[48, 256, 24]):
@@ -65,55 +293,17 @@ def get_patch_img(img_array, x0, y0, x1, y1):
              :]
 
 
+def get_patches(img, patch_size=32):
+    # add extra dimension for later calculations
+    img_patches = img.unfold(0,3,3)
+    # break the image into patches (in height dimension)
+    img_patches = img_patches.unfold(1, patch_size, patch_size)
+    # break the image into patches (in width dimension)
+    img_patches = img_patches.unfold(2, patch_size, patch_size)
+    return img_patches
 
 
-def clip_bbox_from_point(img_array, x, y, model, processor, pos_prompts, neg_prompts, stride=16, patch_range=[24, 256, 48], name="", image_dir="./outputs"):
 
-    # generate patches to iterate through
-    scores = []
-    classes = pos_prompts + neg_prompts
-    #img_array = np.array(image)
-    trial_patch_coords = get_surrounding_patch_coords(img_array, x, y, stride=stride, patch_range=patch_range)
-    for coords in tqdm(trial_patch_coords):
-        img = get_patch_img(img_array, coords[0], coords[1], coords[2], coords[3])
-        #img = Image.open(p).convert("RGB")
-        # img = transform(img)
-        inputs = processor(
-            images=img,  # image trasmitted to the model
-            return_tensors="pt",  # return pytorch tensor
-            text=classes,  # text trasmitted to the model
-            padding=True
-        ).to(model.device)  # move to device if possible
-
-        score = model(**inputs).logits_per_image  # .item()
-
-        # score = torch.mean(score[:,:len(prompts)]).item()  # apply softmax to get probabilities
-        prob = torch.tensor(
-            [torch.mean(score[:, :len(pos_prompts)], dim=1), torch.mean(score[:, len(pos_prompts):], dim=1)]).unsqueeze(
-            dim=0).softmax(dim=1)
-        score = prob[0][0].item()
-        # sum up similarity scores
-        scores.append(score)
-
-    scores = np.array(scores)
-    idx_max = np.argmax(scores)
-
-
-    if len(name) > 0: # use name to indicate whether to save this image
-        k = 3
-        p_sz = 3
-        top_k_indices = np.argsort(scores)[-k:][::-1]
-        bottom_k_indices = np.argsort(scores)[:k][::-1]
-        images = []
-        headings = []
-        img_array[y - p_sz:y + p_sz, x - p_sz:x + p_sz, :] = [0, 255, 0]
-        for idx in np.hstack([top_k_indices, bottom_k_indices]):
-            patch_img = get_patch_img(img_array, trial_patch_coords[idx][0], trial_patch_coords[idx][1], trial_patch_coords[idx][2], trial_patch_coords[idx][3])
-            images.append(patch_img) #.convert("RGB"))
-            headings.append(f"{scores[idx]:.2f}")
-        joined_image = join_images_horizontally_with_headings(images, headings)
-        joined_image.save(os.path.join(image_dir, f"point2box_{name}.jpg"))
-    return trial_patch_coords[idx_max], scores[idx_max]
 
 
 def generate_caption(image_path, model, device):
@@ -137,60 +327,8 @@ def generate_caption(image_path, model, device):
 
 colors = ['#FAFF00', '#8CF1FF']
 
-def get_patches(img, patch_size=32):
-    # add extra dimension for later calculations
-    img_patches = img.unfold(0,3,3)
-    # break the image into patches (in height dimension)
-    img_patches = img_patches.unfold(1, patch_size, patch_size)
-    # break the image into patches (in width dimension)
-    img_patches = img_patches.unfold(2, patch_size, patch_size)
-    return img_patches
 
-def get_scores(img_patches, pos_classes, window=6, stride=1, patch_size=32, neg_classes=["sandy rocky surface", "sand and rock surface with some debris", ]):
-    # initialize scores and runs arrays
-    scores = torch.zeros(img_patches.shape[1], img_patches.shape[2])
-    runs = torch.ones(img_patches.shape[1], img_patches.shape[2])
 
-    # iterate through patches
-    for Y in tqdm(range(0, img_patches.shape[1]-window+1, stride)):
-        for X in range(0, img_patches.shape[2]-window+1, stride):
-            # initialize array to store big patches
-            big_patch = torch.zeros(patch_size*window, patch_size*window, 3)
-            # get a single big patch
-            patch_batch = img_patches[0, Y:Y+window, X:X+window]
-            # iteratively build all big patches
-            for y in range(window):
-                for x in range(window):
-                    big_patch[y*patch_size:(y+1)*patch_size, x*patch_size:(x+1)*patch_size, :] = patch_batch[y, x].permute(1, 2, 0)
-            classes = pos_classes + neg_classes
-            
-            
-            inputs = processor(
-                images=big_patch, # image trasmitted to the model
-                return_tensors="pt", # return pytorch tensor
-                text=classes, # text trasmitted to the model
-                padding=True,
-                do_rescale=False
-            ).to(device) # move to device if possible
-        
-            score = model(**inputs).logits_per_image #.item()
-            
-            #score = torch.mean(score[:,:len(pos_classes)]).item()  # apply softmax to get probabilities
-            prob = torch.tensor([torch.mean(score[:, :len(pos_classes)], dim=1), torch.mean(score[:, len(pos_classes):], dim=1)]).unsqueeze(dim=0).softmax(dim=1)
-            score = prob[0][0].item()
-            
-            # sum up similarity scores
-            scores[Y:Y+window, X:X+window] += score
-            # calculate the number of runs 
-            runs[Y:Y+window, X:X+window] += 1
-    # calculate average scores
-    scores /= runs
-    # clip scores
-    for _ in range(3):
-        scores = np.clip(scores-scores.mean(), 0, np.inf)
-    # normalize scores
-    scores = (scores - scores.min()) / (scores.max() - scores.min())
-    return scores
 
 def get_box(scores, patch_size=32, threshold=0.5):
     detection = scores > threshold
@@ -207,32 +345,7 @@ def get_box(scores, patch_size=32, threshold=0.5):
     width = x_max - x_min
     return x_min, y_min, width, height
 
-def detect(targets, img, patch_size=32, windows=[6], stride=32, neg_classes=["photo taken from the top of a blurry sandy floor"]):
-    # build image patches for detection
-    img_patches = get_patches(img, patch_size)
-    # convert image to format for displaying with matplotlib
-    image = np.moveaxis(img.data.numpy(), 0, -1)
-    # initialize plot to display image + bounding boxes
-    #ax.imshow(image)
-    # process image through object detection steps
-    for i, prompts in enumerate(targets):
-        all_scores = torch.zeros(img_patches.shape[1], img_patches.shape[2])
-        for w in windows:
-            all_scores += get_scores(img_patches, prompts, window=w, stride=stride, patch_size=patch_size, neg_classes=neg_classes)
-        all_scores = all_scores/len(windows)
-        fig, ax = plt.subplots(1, 2, figsize=((img_patches.shape[2])*0.5 *2, (img_patches.shape[1])*0.5))
-        ax[0].imshow(image, aspect='auto')
-        im1 = ax[1].imshow(all_scores, cmap='jet', aspect='auto')
-        fig.colorbar(im1, ax=ax[1])
 
-        #x, y, width, height = get_box(scores, patch_size, threshold)
-        # create the bounding box
-
-        #rect = patches.Rectangle((x, y), width, height, linewidth=3, edgecolor=colors[i], facecolor='none')
-        # add the patch to the Axes
-        #ax.add_patch(rect)
-        plt.show()
-    return all_scores
 
 
 def local_minimum(tensor, max_pos):
@@ -253,6 +366,49 @@ def local_minimum(tensor, max_pos):
                 min_pos = (i, j)
     return min_pos
 
+
+def find_max_location(scores, x, y):
+    surroundings = [[-1,-1], [-1, 0], [-1,1], [0,-1], [0,1], [1,-1], [1,0], [1,1]]
+    temp = scores[y, x]
+    last_temp = 1.0
+    i = 0
+    while abs(last_temp - temp) > 1e-3 and i < 100:
+        print(scores.shape, [[np.clip(y+s[0], 0, scores.shape[1]), np.clip(x+s[1], 0, scores.shape[0])] for s in surroundings])
+        temps = [scores[np.clip(y+s[0], 0, scores.shape[0]-1), np.clip(x+s[1], 0, scores.shape[1]-1)] for s in surroundings]
+        idx_max = np.argmax(temps)
+        if temps[idx_max] > temp:
+            temp = temps[idx_max]
+            x, y = x + surroundings[idx_max][1], y + surroundings[idx_max][0]
+        else:
+            return x, y
+        print(i, x, y, temp)
+        i += 1    
+    return x, y
+
+def crop_around_hotspot(heatmap, max_x, max_y, threshold=0):
+    grad_0, grad_1 = np.gradient(heatmap)
+    
+    def get_index_below_threshold(array, threshold=0, window=3):
+        smoothed = np.convolve(array, np.ones(window)/window, mode='valid')
+        #print(smoothed)
+        for i, value in enumerate(smoothed):
+            if value < threshold:
+                return i + window
+        return i + window  
+    
+    h, w = heatmap.shape
+    buffer = 5
+    # Get gradients to edge
+    g = np.mean(grad_0[0:max_y, max(0,max_x-buffer):min(w, max_x+buffer)], axis=1)
+    y0 = max_y - get_index_below_threshold(g, threshold=threshold)
+    g = np.mean(grad_0[max_y:, max(0,max_x-buffer):min(w, max_x+buffer)], axis=1) 
+    y1 = max_y + get_index_below_threshold(g*-1, threshold=threshold)
+    g = np.mean(grad_1[max(0, max_y-buffer): min(h, max_y+buffer), :max_x], axis=0)
+    x0 = max_x - get_index_below_threshold(g, threshold=threshold)
+    g = np.mean(grad_1[max(0, max_y-buffer): min(h, max_y+buffer), max_x:], axis=0)
+    x1 = max_x + get_index_below_threshold(g*-1, threshold=threshold)
+    
+    return x0, y0, x1, y1
 
 from PIL import Image, ImageDraw, ImageFont
 
