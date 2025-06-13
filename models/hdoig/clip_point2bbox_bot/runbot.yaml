@@ -7,8 +7,8 @@ model_url: null                                 # this bot just randomly picks l
 label_map_file: clip_label_map.json   # the path to the label_map file (relative to this yaml file)
 bot_parameters:                                 # parameters passed directly to the bot class, in this case RandoBOT
   prob_thresh: 0.2                              # probability threshold for submitted labels, only submitted if p > prob_thresh
-  non_supplementary: true                      # creating a supplementary set (with suggestions) instead of label directly
-  email_results: false                          # whether to email annotation_set owner upon completion
+  non_supplementary: false                      # creating a supplementary set (with suggestions) instead of label directly
+  email_results: true                          # whether to email annotation_set owner upon completion
   model_access_token: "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"
   pos_class: 7111
   coco_mapping: "Red Cup Smooth"

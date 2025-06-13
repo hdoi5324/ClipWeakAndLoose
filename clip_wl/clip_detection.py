@@ -95,7 +95,7 @@ class ClipPointFactory():
             joined_image.save(os.path.join(image_dir, f"point2box_{suffix}.jpg"))
         return trial_patch_coords[idx_max], scores[idx_max]
 
-    def clip_bbox_from_point_local_heatmap(self, img_array, x, y, heatmap_patch=16, n_heatmap_patch=16, stride=2, windows=[4,8], suffix="", image_dir="./outputs"):
+    def clip_bbox_from_point_local_heatmap(self, img_array, x, y, heatmap_patch=8, n_heatmap_patch=32, stride=2, windows=[8,16], suffix="", image_dir="./outputs"):
         big_patch_half = int(heatmap_patch * n_heatmap_patch / 2)
         big_patch = img_array[max(0,y-big_patch_half):min(y+big_patch_half,img_array.shape[0]), max(0,x-big_patch_half):min(x+big_patch_half,img_array.shape[1]), :]
         local_heatmap = self.generate_heatmap(big_patch, 
@@ -151,7 +151,7 @@ class ClipPointFactory():
         bounding_boxes = [[b[1].start, b[0].start, b[1].stop, b[0].stop] for b in bounding_boxes]
         return bounding_boxes
 
-    def generate_heatmap(self, img: np.ndarray, patch_size=16, windows=[16], stride=1, image_dir="./outputs", suffix=""):
+    def generate_heatmap(self, img: np.ndarray, patch_size=16, windows=[8,16], stride=2, image_dir="./outputs", suffix=""):
         # build image patches for detection
         transform = transforms.ToTensor()
         img = transform(img)

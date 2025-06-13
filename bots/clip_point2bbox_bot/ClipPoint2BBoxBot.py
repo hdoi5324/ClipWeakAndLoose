@@ -14,7 +14,7 @@ import torch
 
 from clip_wl.clip_detection import ClipPointFactory
 from bots.clip_point2bbox_bot.loose_squidle_data import LooseSquidleData
-from coco_mapping.generate_coco_annotations import generate_coco_annotations
+from AnnotationMapping.source.coco_mapping.generate_coco_annotations import generate_coco_annotations
 
 from scipy.ndimage import label, find_objects
 
@@ -134,7 +134,7 @@ class ClipPoint2BBox(Annotator):
                                                                                    y_px, 
                                                                                    suffix=f"{self.get_image_name(mediaobj.url)[:-4]}_{x_px}_{y_px}")
             polygon = self.tensor2polygon(bbox)
-            plgn = [[p[1]*img.width + y_px, p[0]*img.height + x_px] for p in plgn]
+            #plgn = [[p[1]*img.width + y_px, p[0]*img.height + x_px] for p in plgn]
             data = dict(pixels=dict(polygon=polygon, width=mediaobj.width, height=mediaobj.height))
             if isinstance(polygon, list) and len(polygon) > 2:
                 try:

@@ -1,18 +1,13 @@
 import os
 from collections import OrderedDict
-from collections import defaultdict
-from turtle import width
 
-import cv2
 import numpy as np
 from PIL import Image
-from omegaconf import DictConfig
-from sklearn.model_selection import train_test_split
-from coco_mapping.datasets import SourceData
-from coco_mapping.squidle_data import SquidleData
-from coco_mapping.utils_squidle import get_image_name
-from sqapi.media import SQMediaObject
-from omegaconf import DictConfig
+
+from AnnotationMapping.source.coco_mapping.datasets import SourceData
+from AnnotationMapping.source.coco_mapping.squidle_data import SquidleData
+from AnnotationMapping.source.coco_mapping.utils_squidle import get_image_name
+
 
 
 
