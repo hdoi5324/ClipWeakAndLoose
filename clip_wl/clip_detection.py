@@ -25,7 +25,7 @@ import clip
 import torch
 import requests
 
-ACCESS_TOKEN = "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"
+ACCESS_TOKEN = ""
 MODEL_ID = "openai/clip-vit-base-patch32"
 
 
