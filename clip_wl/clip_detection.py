@@ -1,6 +1,7 @@
 
 import os
 from glob import glob
+import logging
 import clip
 import torch
 from PIL import Image
@@ -8,6 +9,7 @@ from typing import List, Dict
 import pandas as pd
 from tqdm import tqdm
 import matplotlib.pyplot as plt
+import cv2
 
 from torchvision import transforms
 import numpy as np
@@ -27,7 +29,6 @@ import requests
 
 ACCESS_TOKEN = ""
 MODEL_ID = "openai/clip-vit-base-patch32"
-
 
 class ClipPointFactory():
     def __init__(self, pos_class: int, pos_prompts: list, neg_prompts: list, model_access_token=ACCESS_TOKEN, model_id=MODEL_ID):
@@ -95,66 +96,106 @@ class ClipPointFactory():
             joined_image.save(os.path.join(image_dir, f"point2box_{suffix}.jpg"))
         return trial_patch_coords[idx_max], scores[idx_max]
 
-    def clip_bbox_from_point_local_heatmap(self, img_array, x, y, heatmap_patch=8, n_heatmap_patch=32, stride=2, windows=[8,16], suffix="", image_dir="./outputs"):
+    def clip_bbox_from_point_local_heatmap(self, img_array, x, y, heatmap_patch=1, n_heatmap_patch=512, threshold=0.5, suffix="", image_dir="./outputs"):
         big_patch_half = int(heatmap_patch * n_heatmap_patch / 2)
         big_patch = img_array[max(0,y-big_patch_half):min(y+big_patch_half,img_array.shape[0]), max(0,x-big_patch_half):min(x+big_patch_half,img_array.shape[1]), :]
-        local_heatmap = self.generate_heatmap(big_patch, 
-                                              patch_size=heatmap_patch, 
-                                              windows=windows, 
-                                              stride=stride, 
-                                              image_dir=image_dir, 
-                                              suffix=suffix)
+        img_h, img_w = img_array.shape[:2]
+        local_heatmap = self.generate_heatmap_from_anchors(big_patch, 
+                                              #patch_size=heatmap_patch, 
+                                              #windows=windows, 
+                                              #stride=stride, 
+                                              sizes=[32,64,128], strides=[32,64,128],
+                                              image_dir=image_dir)
         y_patch, x_patch = min(big_patch_half,y), min(big_patch_half,x)
         bbox, likelihood = self.clip_bbox_from_point_heatmap(local_heatmap, 
                                                              x_patch, 
                                                              y_patch, 
-                                                             heatmap_patch_size=heatmap_patch,
-                                                             threshold=0.2)
-        bbox = [bbox[0]+x-big_patch_half, bbox[1]+y-big_patch_half, bbox[2]+x-big_patch_half, bbox[3]+y-big_patch_half]
-        bbox = [min(bbox[0], x), min(bbox[1], y), max(bbox[2], x), max(bbox[3], y)]
+                                                             heatmap_patch_size=1, #heatmap_patch,
+                                                             threshold=threshold,
+                                                             suffix=suffix,
+                                                             img=big_patch)
+        if bbox is not None:
+            bbox = [bbox[0]+x-big_patch_half, bbox[1]+y-big_patch_half, bbox[2]+x-big_patch_half, bbox[3]+y-big_patch_half]
+            bbox = [min(bbox[0], x), min(bbox[1], y), max(bbox[2], x), max(bbox[3], y)]
+            bbox = [max(0, bbox[0]), max(0, bbox[1]), min(bbox[2], img_w-1), min(bbox[3], img_h-1)]
         return bbox, likelihood
     
-    def clip_bbox_from_point_heatmap(self, heatmap, x, y, heatmap_patch_size, threshold=0.3, suffix="", image_dir="./outputs"):
+    def clip_bbox_from_point_heatmap(self, heatmap, x, y, heatmap_patch_size, threshold=0.5, suffix="", img=None, image_dir="./outputs"):
+        img_filename = os.path.join(image_dir, f"point2box_{suffix}.jpg")
         x, y = x//heatmap_patch_size, y//heatmap_patch_size
         x, y = int(np.clip(0, heatmap.shape[1]-1, x)), int(np.clip(0, heatmap.shape[0]-1, y))
         max_x, max_y = find_max_location(heatmap, x, y) #todo: better search for local high?
         high = heatmap[max_y, max_x]
-        bboxes = self.get_bboxes_from_heatmap(heatmap, min(threshold, high))
+        bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=threshold)
         if len(bboxes) == 0:
-            print(f"No bboxes found for {x}, {y}")
-            plt.imshow(heatmap)
-            plt.title(f"No bboxes found for {x}, {y}, threshold={threshold}, high={high}")
-            plt.savefig(os.path.join(image_dir, f"point2box_{suffix}.jpg"))
-            return [0,0,heatmap.shape[0]-1, heatmap.shape[1]-1], high
-        closest_bbox, _ = closest_bounding_box(bboxes, max_x, max_y) #xyxy
-        #closest_bbox[2] = closest_bbox[2] + 1 #todo: Not sure this is worth it
-        #closest_bbox[3] = closest_bbox[3] + 1
-        closest_bbox = [b*heatmap_patch_size for b in closest_bbox]
+            logger = logging.getLogger(name="sqbot")
+            logger.info(f"No bboxes found from heatmap around point at {x}, {y}. Image saved to {img_filename}")
+            closest_bbox = [0,0,heatmap.shape[0]-1, heatmap.shape[1]-1]
+            title = f"No bboxes found for {x}, {y}, threshold={threshold}, high={high}"
+        else:
+            bboxes = [b for b in bboxes if b[0]<=x and b[1]<=y and  b[2]>=x and b[3]>=y] # filter boxes that contain x,y
+            closest_bbox, _ = closest_bounding_box(bboxes, max_x, max_y) #xyxy
+            if closest_bbox is not None:
+                closest_bbox = [b*heatmap_patch_size for b in closest_bbox]
+            title = f"Bounding box found for {x}, {y}, threshold={threshold}, high={high}"
+        if len(suffix) > 0:
+            logger = logging.getLogger(name="sqbot")
+            logger.info(f"No bboxes found from heatmap around point at {x}, {y}. Image saved to {img_filename}")
+            plt.figure()
+            fig, ax = plt.subplots(1, 2, figsize=(15,5))
+            if img is not None:
+                ax[0].imshow(img, aspect='auto')
+                ax[0].scatter([x], [y], color='b', s=20)
+            im1 = ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
+            ax[1].scatter([x], [y], color='white', s=20)
+            _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
+            if closest_bbox is not None:
+                rect = plt.Rectangle((closest_bbox[0], closest_bbox[1]), closest_bbox[2]-closest_bbox[0], closest_bbox[3]-closest_bbox[1], 
+                                                  fill=False, edgecolor='r', linewidth=3)
+                ax[1].add_patch(rect)
+
+            plt.title(title)
+            plt.savefig(img_filename)
         return closest_bbox, high
     
-    def large_crop_around_point(self, heatmap, x, y, heatmap_patch_size, threshold=0.2):
+    def large_crop_around_point(self, heatmap, x, y, heatmap_patch_size, threshold=0.8, min_size=64):
         x, y = x//heatmap_patch_size, y//heatmap_patch_size
-        bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=0.2)
+        bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=threshold, min_size=min_size)
+        bboxes = [b for b in bboxes if b[0]<=x and b[1]<=y and  b[2]>=x and b[3]>=y] # filter boxes that contain x,y
         closest_bbox, closest_index = closest_bounding_box(bboxes, x, y)
+        if closest_bbox is None:
+            return None, None
         del bboxes[closest_index]
         other_boxes = bboxes.copy()
-        print(f"{closest_bbox}, {closest_index}")
+        logger = logging.getLogger(name="sqbot")
+        logger.debug(f"ClipPointFactory.large_crop_around_point closest_box {closest_bbox}, closest_index {closest_index}")
         crop = find_max_crop_around_bbox(closest_bbox, bboxes, heatmap.shape[0], heatmap.shape[1])
         crop = [c*heatmap_patch_size for c in crop]
+        if crop[2]-crop[0] < min_size or crop[3]-crop[1] < min_size:
+            return None, None
         other_boxes = [[c*heatmap_patch_size for c in bb] for bb in other_boxes]
         return crop, other_boxes
 
-    def get_bboxes_from_heatmap(self, heatmap, threshold=0.2):
-        filtered_array = heatmap > threshold
-        labeled_array, num_features = label(filtered_array)
-        bounding_boxes = find_objects(labeled_array)
-        bounding_boxes = [[b[1].start, b[0].start, b[1].stop, b[0].stop] for b in bounding_boxes]
+    def get_bboxes_from_heatmap(self, heatmap, threshold=0.8, min_size=16, method="contours"):
+        if method == "find_objects":
+            filtered_array = heatmap > threshold
+            labeled_array, num_features = label(filtered_array)
+            bounding_boxes = find_objects(labeled_array)
+            bounding_boxes = [[b[1].start, b[0].start, b[1].stop, b[0].stop] for b in bounding_boxes]
+        elif method == "contours":
+            bounding_boxes = []
+            _, thresholded = cv2.threshold(heatmap.T, threshold, 255, cv2.THRESH_BINARY)
+            contours, _ = cv2.findContours(thresholded.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for cnt in contours:
+                x,y,w,h = cv2.boundingRect(cnt)
+                bounding_boxes.append([x,y,x+w,y+h])
+        bounding_boxes = remove_small_boxes(bounding_boxes, min_size=min_size)
         return bounding_boxes
 
     def generate_heatmap(self, img: np.ndarray, patch_size=16, windows=[8,16], stride=2, image_dir="./outputs", suffix=""):
         # build image patches for detection
         transform = transforms.ToTensor()
-        img = transform(img)
+        img = transform(img) # channels * height * width
         img_patches = get_patches(img, patch_size)
         heatmap = torch.zeros(img_patches.shape[1], img_patches.shape[2])
         for w in windows:
@@ -163,18 +204,80 @@ class ClipPointFactory():
         
         if len(suffix) > 0:
             image = np.moveaxis(img.data.numpy(), 0, -1)
+            plt.figure()
             fig, ax = plt.subplots(1, 2, figsize=(15,5))
             ax[0].imshow(image, aspect='auto')
-            im1 = ax[1].imshow(heatmap, cmap='jet', aspect='auto')
+            im1 = ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
             _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
             fig.savefig(os.path.join(image_dir, f"heatmap_{suffix}.jpg"))
+            np.save(os.path.join(image_dir, f"heatmap_{suffix}.npy"), heatmap)
         return heatmap.numpy()
     
+    
+    def generate_heatmap_from_anchors(self, img: np.ndarray, sizes=[32,64,128], strides=[32,64,128], aspects=[0.5,1.0,2.0], smooth_threshold=0.5, image_dir="./outputs", suffix=""):
+        from detectron2.modeling.anchor_generator import DefaultAnchorGenerator
+        transform = transforms.ToTensor()
+        img = transform(img).to(self.device)       
+        anchor_generator = DefaultAnchorGenerator(sizes=sizes, aspect_ratios=aspects, strides=strides)
+        grid_sizes = [[img.shape[1]/s, img.shape[2]/s] for s in strides]
+        anchor_boxes = anchor_generator._grid_anchors(grid_sizes)
+        all_boxes = []
+        for boxes in anchor_boxes:
+            all_boxes.extend(boxes)
+        classes = self.pos_prompts + self.neg_prompts
+        
+        scores = torch.zeros(img.shape[2], img.shape[1])
+        runs = torch.zeros(img.shape[2], img.shape[1])
+        batch_size = 64
+        for batch in tqdm(range(0, len(all_boxes), batch_size)):
+            batch_images = []
+            batch_boxes = []
+            for b in all_boxes[batch:min(batch+batch_size, len(all_boxes))]:
+                b = [max(0,b[0]), max(0,b[1]), min(b[2],img.shape[2]), min(b[3],img.shape[1])]
+                b = [int(p) for p in b]
+                if b[2]-b[0] > 0 and b[3]-b[1] > 0:
+                    batch_images.append(img[:, b[1]:b[3], b[0]:b[2]])
+                    batch_boxes.append(b)
+            
+            with torch.no_grad():
+                inputs = self.processor(
+                    images=batch_images, # image trasmitted to the model
+                    return_tensors="pt", # return pytorch tensor
+                    text=classes, # text trasmitted to the model
+                    padding=True,
+                    do_rescale=False
+                ).to(self.device) # move to device if possible
+                score = self.model(**inputs).logits_per_image #.item()
+            
+            #score = torch.mean(score[:,:len(self.pos_prompts)]).item()  # apply softmax to get probabilities
+            prob = torch.vstack([torch.mean(score[:, :len(self.pos_prompts)], dim=1), torch.mean(score[:, len(self.pos_prompts):], dim=1)]).softmax(dim=0)
+            batch_scores = prob[0]
+            
+            for i, b in enumerate(batch_boxes):
+                scores[b[0]:b[2], b[1]:b[3]] += batch_scores[i].cpu()
+                runs[b[0]:b[2], b[1]:b[3]] += 1
+
+        scores = scores/runs
+        scores = np.clip(scores-smooth_threshold, 0, np.inf)
+        heatmap = (scores - scores.min()) / (scores.max() - scores.min())
+        
+        if len(suffix) > 0:
+            image = np.moveaxis(img.data.cpu().numpy(), 0, -1)
+            plt.figure()
+            fig, ax = plt.subplots(1, 2, figsize=(15,5))
+            ax[0].imshow(image, aspect='auto')
+            im1 = ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
+            _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
+            fig.savefig(os.path.join(image_dir, f"heatmap_from_anchors_{suffix}.jpg"))
+            np.save(os.path.join(image_dir, f"heatmap_{suffix}.npy"), heatmap.numpy())
+
+        return heatmap.numpy()
     
     def get_scores(self, img_patches, window=6, stride=1, patch_size=32, smooth_threshold=0.4):
         # initialize scores and runs arrays
         scores = torch.zeros(img_patches.shape[1], img_patches.shape[2])
         runs = torch.ones(img_patches.shape[1], img_patches.shape[2])
+        classes = self.pos_prompts + self.neg_prompts
     
         # iterate through patches
         for Y in tqdm(range(0, img_patches.shape[1]-window+1, stride)):
@@ -187,7 +290,6 @@ class ClipPointFactory():
                 for y in range(window):
                     for x in range(window):
                         big_patch[y*patch_size:(y+1)*patch_size, x*patch_size:(x+1)*patch_size, :] = patch_batch[y, x].permute(1, 2, 0)
-                classes = self.pos_prompts + self.neg_prompts
                 inputs = self.processor(
                     images=big_patch, # image trasmitted to the model
                     return_tensors="pt", # return pytorch tensor
@@ -219,6 +321,8 @@ def closest_bounding_box(boxes, x, y):
     # From a list of bounding boxes in [x0, y0, x1, y1] format
     # find the box closest to point x, y using euclidean distance
     # to box centres.
+    if len(boxes) == 0:
+        return None, None
     boxes = np.array(boxes)
     point = np.array((x, y))
     centers = np.array([((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2) for bbox in boxes])
@@ -238,6 +342,7 @@ def check_bbox_overlap(box1, box2):
 
 
 def find_max_crop_around_bbox(tgt_bbox, other_boxes, img_height, img_width):
+    logger = logging.getLogger(name="sqbot")
     bounds = [0, 0, img_width-1, img_height-1]    
     new_max_crop = [None] * 4
     test_crop = tgt_bbox.copy()
@@ -254,7 +359,7 @@ def find_max_crop_around_bbox(tgt_bbox, other_boxes, img_height, img_width):
                         if (change < 0 and bbox[i+2] > test_crop[i]) or (change > 0 and bbox[i-2] < test_crop[i]):
                             new_max_crop[i] = int(test_crop[i])
                             indexes_overlapped += [j]
-                            print(f"New Max Crop Overlap: {new_max_crop}")
+                            #logger.debug(f"New Max Crop Overlap: {new_max_crop}")
                 # Check if it's gone out of bounds.
                 if change < 0 and test_crop[i] < 0:
                     new_max_crop[i] = 0
@@ -264,7 +369,7 @@ def find_max_crop_around_bbox(tgt_bbox, other_boxes, img_height, img_width):
                 other_boxes = [item for i, item in enumerate(other_boxes) if i not in indexes_overlapped]
         if not any(x is None for x in new_max_crop):
             break
-    print(f"Found max crop: {new_max_crop} in {loop} iterations.")
+    logger.info(f"Found max crop: {new_max_crop} in {loop} iterations.")
     return new_max_crop
 
 
@@ -346,6 +451,11 @@ def get_box(scores, patch_size=32, threshold=0.5):
     return x_min, y_min, width, height
 
 
+def remove_small_boxes(boxes, min_size=16):
+    ws = [b[2]-b[0] for b in boxes]
+    hs = [b[3]-b[1] for b in boxes]
+    return [b for i, b in enumerate(boxes) if ws[i] >= min_size and hs[i] >= min_size]
+    
 
 
 def local_minimum(tensor, max_pos):
@@ -373,7 +483,8 @@ def find_max_location(scores, x, y):
     last_temp = 1.0
     i = 0
     while abs(last_temp - temp) > 1e-3 and i < 100:
-        print(scores.shape, [[np.clip(y+s[0], 0, scores.shape[1]), np.clip(x+s[1], 0, scores.shape[0])] for s in surroundings])
+        #logger = logging.getLogger(name="sqbot")
+        #logger.debug(f"{scores.shape}, {[[np.clip(y + s[0], 0, scores.shape[1]), np.clip(x + s[1], 0, scores.shape[0])] for s in surroundings]}")
         temps = [scores[np.clip(y+s[0], 0, scores.shape[0]-1), np.clip(x+s[1], 0, scores.shape[1]-1)] for s in surroundings]
         idx_max = np.argmax(temps)
         if temps[idx_max] > temp:
@@ -381,7 +492,7 @@ def find_max_location(scores, x, y):
             x, y = x + surroundings[idx_max][1], y + surroundings[idx_max][0]
         else:
             return x, y
-        print(i, x, y, temp)
+        #logger.debug(f"{i}, {x}, {y}, {temp}")
         i += 1    
     return x, y
 
@@ -483,6 +594,7 @@ if False:
 
 ## Find Bounding Box for points (saved proposals)
 if False:
+
     scores = []
     for p in tqdm(image_paths):
         img = Image.open(p).convert("RGB")
@@ -544,3 +656,12 @@ if False:
         caption = open_clip.decode(generated[0]).split("<end_of_text>")[0].replace("<start_of_text>", "")[:-2]
         new_captions.append(caption)
     print(new_captions)
+    
+def get_anchor_boxes():
+    from detectron2.modeling.anchor_generator import DefaultAnchorGenerator
+    anc = DefaultAnchorGenerator(
+        sizes=[[32], [64], [128], [256], [512]], 
+        aspect_ratios=[[0.5, 1.0, 2.0]], 
+        strides=[4, 8, 16, 32, 64]
+    )
+    return anc

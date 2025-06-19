@@ -9,11 +9,12 @@ bot_parameters:                                 # parameters passed directly to 
   prob_thresh: 0.2                              # probability threshold for submitted labels, only submitted if p > prob_thresh
   non_supplementary: false                      # creating a supplementary set (with suggestions) instead of label directly
   email_results: true                          # whether to email annotation_set owner upon completion
-  model_access_token: ""
+  model_access_token: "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"
   pos_class: 7158
   coco_mapping: "Red Cup Smooth"
   pos_prompts: ["a photo from above of red or orange Gorgonian feather octocorals with a fan-like or feather-like branching pattern, with branches arranged in tree-like structure",
-    "a photo from above of a fan of orange red feather structure"]
+    "a photo from above of a fan of orange red feather structure",
+  "a photo from above of an orange object in fog"]
   neg_prompts: ["a photo of a sandy rocky surface", 
                 "a photo of sand and rock surface with some debris", 
                 "a blurry photo with part of some stuff in it"]

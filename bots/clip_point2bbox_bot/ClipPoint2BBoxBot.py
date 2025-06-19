@@ -19,7 +19,8 @@ from AnnotationMapping.source.coco_mapping.generate_coco_annotations import gene
 from scipy.ndimage import label, find_objects
 
 CLIP_MODEL_ID = "openai/clip-vit-base-patch32"
-
+import logging
+from detectron2.utils.logger import setup_logger
 
 class ClipPoint2BBox(Annotator):
     def __init__(self, pos_class: int, coco_mapping: str, pos_prompts: list, neg_prompts: list, model_access_token, coco_dir="./outputs", cache_dir="./outputs/squidle_cache", **annotator_args):
@@ -30,7 +31,7 @@ class ClipPoint2BBox(Annotator):
         Machine Learning algorithm for label suggestions.
         """
         super().__init__(**annotator_args)
-        
+        setup_logger(name="sqbot")
         self.clipper = ClipPointFactory(pos_class, pos_prompts, neg_prompts, model_access_token=model_access_token)
 
         self.cache_dir = cache_dir
@@ -102,10 +103,12 @@ class ClipPoint2BBox(Annotator):
 
         return [[xmin, ymin], [xmin, ymax], [xmax, ymax], [xmax, ymin], [xmin, ymin]]
 
-    def process_point(self, point, mediaobj, annotation_set_id, heatmap_patch=16):
+    def process_point(self, point, mediaobj, annotation_set_id, heatmap_patch=1):
+        logger = logging.getLogger("sqbot")
         point_id = point.get("id")
-        plgn = point.get("data", {}).get("polygon")
-        t = point.get('t')
+        plgn = point.get("data", {})
+        if plgn is not None:
+            plgn = plgn.get("polygon")
         is_bbox = self.is_bbox(plgn)
 
         # if already a polygon, but not a bounding box, leave it out
@@ -115,42 +118,65 @@ class ClipPoint2BBox(Annotator):
         img = self.get_img(mediaobj, cache_dir=self.cache_dir)
         img_array = np.array(img)
 
-
-        new_points = []
         x = point.get('x')
         y = point.get('y')
         t = point.get('t')
-        if point['annotations'][0]['label_id'] == self.clipper.pos_class and x is not None and y is not None:
+        class_id = point['annotations'][0]['label_id']
+        if class_id == self.clipper.pos_class and x is not None and y is not None:
             x_px, y_px = int(x * img.width), int(y * img.height)
             do_simple = False
             if do_simple:
                 bbox, likelihood = self.clipper.clip_bbox_from_point_simple(img_array,
                                                         x=x_px,
                                                         y=y_px,
+                                                        t=t,
                                                         suffix=f"{self.get_image_name(mediaobj.url)}_{x_px}_{y_px}")
             else:
                 bbox, likelihood = self.clipper.clip_bbox_from_point_local_heatmap(img_array, 
                                                                                    x_px, 
                                                                                    y_px, 
                                                                                    suffix=f"{self.get_image_name(mediaobj.url)[:-4]}_{x_px}_{y_px}")
-            polygon = self.tensor2polygon(bbox)
-            #plgn = [[p[1]*img.width + y_px, p[0]*img.height + x_px] for p in plgn]
-            data = dict(pixels=dict(polygon=polygon, width=mediaobj.width, height=mediaobj.height))
-            if isinstance(polygon, list) and len(polygon) > 2:
-                try:
-                    self.sqapi.patch(f"/api/point/{point_id}", json_data=data).execute()
-                except Exception as e:
-                    print(f"Error: {e}")
-                    pass
+            if bbox is not None:
+                polygon = self.tensor2polygon(bbox)
+                #plgn = [[p[1]*img.width + y_px, p[0]*img.height + x_px] for p in plgn]
+                data = dict(pixels=dict(polygon=polygon, width=mediaobj.width, height=mediaobj.height))
                 
-            # Let's create a heatmap if necssary and a crop with bbox annotation
-            if mediaobj.url not in self.heatmap_cache:
-                heatmap = self.clipper.generate_heatmap(img, patch_size=heatmap_patch, suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
-                self.heatmap_cache[mediaobj.url] = heatmap
+                # if annotation_set_id is the same on the point then patch it otherwise add point with annotation
+                base_annotation_set_id = self.sqapi.get(f"/api/point/{point_id}", json_data=data).execute().json()['annotation_set_id']
+                if annotation_set_id == base_annotation_set_id:
+                    if isinstance(polygon, list) and len(polygon) > 2:
+                        try:
+                            print("patch point")
+                            #self.sqapi.patch(f"/api/point/{point_id}", json_data=data).execute()
+                        except Exception as e:
+                            logger.info(f"Error: {e}")
+                            pass
+                else:
+                    # Add a new point to supplementary set
+                    data = self.create_annotation_label_point_px(
+                        str(class_id), float(likelihood), col=x_px, row=y_px, polygon=polygon, width=mediaobj.width,
+                        height=mediaobj.height)
+                    data['annotation_set_id'] = base_annotation_set_id
+                    data['media_id'] = mediaobj.id
+                    if isinstance(data.get('annotation_label'), dict):
+                        data['annotation_label']['annotation_set_id'] = annotation_set_id
+                    print(f"data: {data}")
+                    #r = self.sqapi.post("/api/point", json_data=data).execute()
+                    print("post point")
+                                
+                # Let's create a heatmap if necssary and a crop with bbox annotation
+                if mediaobj.url not in self.heatmap_cache:
+                    heatmap = self.clipper.generate_heatmap_from_anchors(img, suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
+                    self.heatmap_cache[mediaobj.url] = heatmap
+                else:
+                    heatmap = self.heatmap_cache[mediaobj.url]
+                loose_crop, other_boxes = self.clipper.large_crop_around_point(heatmap.T, x_px, y_px, heatmap_patch_size=heatmap_patch)
+                if loose_crop is not None:
+                    self.coco_factory.add_weak_loose_training(mediaobj, point, bbox, polygon, loose_crop, other_boxes)
+                else:
+                    logger.info(f"ClipPoint2BBox.process_point: No suitable crop found around point {point_id}")
             else:
-                heatmap = self.heatmap_cache[mediaobj.url]
-            loose_crop, other_boxes = self.clipper.large_crop_around_point(heatmap, x_px, y_px, heatmap_patch_size=heatmap_patch)
-            self.coco_factory.add_weak_loose_training(mediaobj, point, bbox, polygon, loose_crop, other_boxes)
+                logger.info(f"ClipPoint2BBox.process_point: No bounding box found for point {point_id}")
 
 
     def get_img(self, mediaobj, cache_dir=None):
