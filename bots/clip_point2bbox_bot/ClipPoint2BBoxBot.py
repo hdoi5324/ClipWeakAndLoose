@@ -53,17 +53,20 @@ class ClipPoint2BBox(Annotator):
         :return:
         """
         self.code2label = self.get_label_mappings(original_annotation_set)
-        if self.non_supplementary:
-            annotation_set = original_annotation_set
-        else:
-            annotation_set = self.create_supplemental_annotation_set(parent_data=original_annotation_set)
+        #if self.non_supplementary: #todo: change back
+        #    annotation_set = original_annotation_set
+        #else:
+        #    annotation_set = self.create_supplemental_annotation_set(parent_data=original_annotation_set)
             
         # CHANGE HERE
-        self.coco_factory.setup_directories(f"loose_{annotation_set['id']}")
+        #self.coco_factory.setup_directories(f"loose_{annotation_set['id']}")  #todo: change back
+        self.coco_factory.setup_directories(f"loose_test")
+
         # END CHANGE
         
-        counts = self.annotate_media_list(annotation_set)
-        
+        #counts = self.annotate_media_list(annotation_set) #todo: change back
+        counts = self.annotate_media_list(original_annotation_set)
+
         ## CHANGE HERE
         generate_coco_annotations(self.coco_factory, self.coco_factory.annotation_path, self.coco_factory.coco_mapping_list)  
         ## END CHANGE
@@ -104,6 +107,16 @@ class ClipPoint2BBox(Annotator):
         return [[xmin, ymin], [xmin, ymax], [xmax, ymax], [xmax, ymin], [xmin, ymin]]
 
     def process_point(self, point, mediaobj, annotation_set_id, heatmap_patch=1):
+        # Let's create a heatmap if necssary and a crop with bbox annotation
+        img = self.get_img(mediaobj, cache_dir=self.cache_dir)
+        if mediaobj.url not in self.heatmap_cache:
+            heatmap = self.clipper.generate_heatmap_from_anchors(img,
+                                                                 suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
+            self.heatmap_cache[mediaobj.url] = heatmap
+        else:
+            heatmap = self.heatmap_cache[mediaobj.url]
+
+
         logger = logging.getLogger("sqbot")
         point_id = point.get("id")
         plgn = point.get("data", {})
@@ -115,7 +128,6 @@ class ClipPoint2BBox(Annotator):
         if not is_bbox and (isinstance(plgn, list) and len(plgn) >= 3):
             return
         
-        img = self.get_img(mediaobj, cache_dir=self.cache_dir)
         img_array = np.array(img)
 
         x = point.get('x')
@@ -132,10 +144,11 @@ class ClipPoint2BBox(Annotator):
                                                         t=t,
                                                         suffix=f"{self.get_image_name(mediaobj.url)}_{x_px}_{y_px}")
             else:
-                bbox, likelihood = self.clipper.clip_bbox_from_point_local_heatmap(img_array, 
+                bbox, likelihood = self.clipper.find_local_bbox_from_heatmap(heatmap,
                                                                                    x_px, 
                                                                                    y_px, 
-                                                                                   suffix=f"{self.get_image_name(mediaobj.url)[:-4]}_{x_px}_{y_px}")
+                                                                                   suffix=f"{self.get_image_name(mediaobj.url)[:-4]}_{x_px}_{y_px}",
+                                                                                   img=img_array)
             if bbox is not None:
                 polygon = self.tensor2polygon(bbox)
                 #plgn = [[p[1]*img.width + y_px, p[0]*img.height + x_px] for p in plgn]
@@ -163,14 +176,8 @@ class ClipPoint2BBox(Annotator):
                     print(f"data: {data}")
                     #r = self.sqapi.post("/api/point", json_data=data).execute()
                     print("post point")
-                                
-                # Let's create a heatmap if necssary and a crop with bbox annotation
-                if mediaobj.url not in self.heatmap_cache:
-                    heatmap = self.clipper.generate_heatmap_from_anchors(img, suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
-                    self.heatmap_cache[mediaobj.url] = heatmap
-                else:
-                    heatmap = self.heatmap_cache[mediaobj.url]
-                loose_crop, other_boxes = self.clipper.large_crop_around_point(heatmap.T, x_px, y_px, heatmap_patch_size=heatmap_patch)
+
+                loose_crop, other_boxes = self.clipper.large_crop_around_point(heatmap, x_px, y_px, heatmap_patch_size=heatmap_patch)
                 if loose_crop is not None:
                     self.coco_factory.add_weak_loose_training(mediaobj, point, bbox, polygon, loose_crop, other_boxes)
                 else:

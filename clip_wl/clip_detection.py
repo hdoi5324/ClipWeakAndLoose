@@ -119,20 +119,41 @@ class ClipPointFactory():
             bbox = [min(bbox[0], x), min(bbox[1], y), max(bbox[2], x), max(bbox[3], y)]
             bbox = [max(0, bbox[0]), max(0, bbox[1]), min(bbox[2], img_w-1), min(bbox[3], img_h-1)]
         return bbox, likelihood
-    
+
+
+    def find_local_bbox_from_heatmap(self, heatmap, x, y, heatmap_patch=1, n_heatmap_patch=512, threshold=0.8, suffix="", img=None, image_dir="./outputs"):
+        big_patch_half = int(heatmap_patch * n_heatmap_patch / 2)
+        img_w, img_h = heatmap.shape[:2]
+        #local_heatmap = heatmap_patch[max(0,y-big_patch_half):min(y+big_patch_half,img_h), max(0,x-big_patch_half):min(x+big_patch_half,heatmap_patch.img_w), :]
+        #y_patch, x_patch = min(big_patch_half,y), min(big_patch_half,x)
+        bbox, likelihood = self.clip_bbox_from_point_heatmap(heatmap,
+                                                             x,
+                                                             y,
+                                                             heatmap_patch_size=1, #heatmap_patch,
+                                                             threshold=threshold,
+                                                             suffix=suffix,
+                                                             img=img)
+        if bbox is not None:
+            #bbox = [bbox[0]+x-big_patch_half, bbox[1]+y-big_patch_half, bbox[2]+x-big_patch_half, bbox[3]+y-big_patch_half]
+            bbox = [min(bbox[0], x), min(bbox[1], y), max(bbox[2], x), max(bbox[3], y)]
+            bbox = [max(0, bbox[0]), max(0, bbox[1]), min(bbox[2], img_w-1), min(bbox[3], img_h-1)]
+        return bbox, likelihood
+
+
     def clip_bbox_from_point_heatmap(self, heatmap, x, y, heatmap_patch_size, threshold=0.5, suffix="", img=None, image_dir="./outputs"):
         img_filename = os.path.join(image_dir, f"point2box_{suffix}.jpg")
         x, y = x//heatmap_patch_size, y//heatmap_patch_size
         x, y = int(np.clip(0, heatmap.shape[1]-1, x)), int(np.clip(0, heatmap.shape[0]-1, y))
         max_x, max_y = find_max_location(heatmap, x, y) #todo: better search for local high?
         high = heatmap[max_y, max_x]
-        bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=threshold)
+        bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=.4)
         if len(bboxes) == 0:
             logger = logging.getLogger(name="sqbot")
             logger.info(f"No bboxes found from heatmap around point at {x}, {y}. Image saved to {img_filename}")
             closest_bbox = [0,0,heatmap.shape[0]-1, heatmap.shape[1]-1]
             title = f"No bboxes found for {x}, {y}, threshold={threshold}, high={high}"
         else:
+            other_boxes = [b for b in bboxes if b[0]> x or b[1]>y or  b[2]<x or b[3]<y]
             bboxes = [b for b in bboxes if b[0]<=x and b[1]<=y and  b[2]>=x and b[3]>=y] # filter boxes that contain x,y
             closest_bbox, _ = closest_bounding_box(bboxes, max_x, max_y) #xyxy
             if closest_bbox is not None:
@@ -153,23 +174,25 @@ class ClipPointFactory():
                 rect = plt.Rectangle((closest_bbox[0], closest_bbox[1]), closest_bbox[2]-closest_bbox[0], closest_bbox[3]-closest_bbox[1], 
                                                   fill=False, edgecolor='r', linewidth=3)
                 ax[1].add_patch(rect)
-
+            for ob in other_boxes:
+                rect = plt.Rectangle((ob[0], ob[1]), ob[2]-ob[0], ob[3]-ob[1], fill=False, edgecolor='g', linewidth=3)
+                ax[1].add_patch(rect)
             plt.title(title)
             plt.savefig(img_filename)
         return closest_bbox, high
     
-    def large_crop_around_point(self, heatmap, x, y, heatmap_patch_size, threshold=0.8, min_size=64):
+    def large_crop_around_point(self, heatmap, x, y, heatmap_patch_size, threshold=0.5, min_size=64):
         x, y = x//heatmap_patch_size, y//heatmap_patch_size
-        bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=threshold, min_size=min_size)
-        bboxes = [b for b in bboxes if b[0]<=x and b[1]<=y and  b[2]>=x and b[3]>=y] # filter boxes that contain x,y
-        closest_bbox, closest_index = closest_bounding_box(bboxes, x, y)
+        all_bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=threshold, min_size=min_size)
+        #bboxes = [b for b in all_bboxes if b[0]<=x and b[1]<=y and  b[2]>=x and b[3]>=y] # filter boxes that contain x,y
+        closest_bbox, closest_index = closest_bounding_box(all_bboxes, x, y)
         if closest_bbox is None:
             return None, None
-        del bboxes[closest_index]
-        other_boxes = bboxes.copy()
+        del all_bboxes[closest_index]
+        other_boxes = all_bboxes.copy()
         logger = logging.getLogger(name="sqbot")
         logger.debug(f"ClipPointFactory.large_crop_around_point closest_box {closest_bbox}, closest_index {closest_index}")
-        crop = find_max_crop_around_bbox(closest_bbox, bboxes, heatmap.shape[0], heatmap.shape[1])
+        crop = find_max_crop_around_bbox(closest_bbox, other_boxes, heatmap.shape[0], heatmap.shape[1])
         crop = [c*heatmap_patch_size for c in crop]
         if crop[2]-crop[0] < min_size or crop[3]-crop[1] < min_size:
             return None, None
@@ -184,11 +207,12 @@ class ClipPointFactory():
             bounding_boxes = [[b[1].start, b[0].start, b[1].stop, b[0].stop] for b in bounding_boxes]
         elif method == "contours":
             bounding_boxes = []
-            _, thresholded = cv2.threshold(heatmap.T, threshold, 255, cv2.THRESH_BINARY)
+            _, thresholded = cv2.threshold(heatmap, threshold, 255, cv2.THRESH_BINARY)
             contours, _ = cv2.findContours(thresholded.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             for cnt in contours:
                 x,y,w,h = cv2.boundingRect(cnt)
-                bounding_boxes.append([x,y,x+w,y+h])
+                #bounding_boxes.append([x,y,x+w,y+h])
+                bounding_boxes.append([y,x,y+h,x+w])
         bounding_boxes = remove_small_boxes(bounding_boxes, min_size=min_size)
         return bounding_boxes
 
