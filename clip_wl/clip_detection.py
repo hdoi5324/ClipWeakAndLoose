@@ -151,14 +151,16 @@ class ClipPointFactory():
             logger = logging.getLogger(name="sqbot")
             logger.info(f"No bboxes found from heatmap around point at {x}, {y}. Image saved to {img_filename}")
             closest_bbox = [0,0,heatmap.shape[0]-1, heatmap.shape[1]-1]
-            title = f"No bboxes found for {x}, {y}, threshold={threshold}, high={high}"
+            title = f"No bboxes found for {x}, {y}, threshold={threshold}, high={high:.2f}"
         else:
             other_boxes = [b for b in bboxes if b[0]> x or b[1]>y or  b[2]<x or b[3]<y]
             bboxes = [b for b in bboxes if b[0]<=x and b[1]<=y and  b[2]>=x and b[3]>=y] # filter boxes that contain x,y
             closest_bbox, _ = closest_bounding_box(bboxes, max_x, max_y) #xyxy
             if closest_bbox is not None:
                 closest_bbox = [b*heatmap_patch_size for b in closest_bbox]
-            title = f"Bounding box found for {x}, {y}, threshold={threshold}, high={high}"
+                title = f"Bounding box found for {x}, {y}, threshold={threshold}, high={high:.2f} at {[int(p) for p in closest_bbox]}"
+            else:
+                title = f"No bboxes found for {x}, {y}, threshold={threshold}, high={high:.2f}"
         if len(suffix) > 0:
             logger = logging.getLogger(name="sqbot")
             logger.info(f"No bboxes found from heatmap around point at {x}, {y}. Image saved to {img_filename}")
@@ -174,9 +176,10 @@ class ClipPointFactory():
                 rect = plt.Rectangle((closest_bbox[0], closest_bbox[1]), closest_bbox[2]-closest_bbox[0], closest_bbox[3]-closest_bbox[1], 
                                                   fill=False, edgecolor='r', linewidth=3)
                 ax[1].add_patch(rect)
-            for ob in other_boxes:
-                rect = plt.Rectangle((ob[0], ob[1]), ob[2]-ob[0], ob[3]-ob[1], fill=False, edgecolor='g', linewidth=3)
-                ax[1].add_patch(rect)
+            if other_boxes is not None:
+                for ob in other_boxes:
+                    rect = plt.Rectangle((ob[0], ob[1]), ob[2]-ob[0], ob[3]-ob[1], fill=False, edgecolor='g', linewidth=3)
+                    ax[1].add_patch(rect)
             plt.title(title)
             plt.savefig(img_filename)
         return closest_bbox, high
@@ -192,7 +195,7 @@ class ClipPointFactory():
         other_boxes = all_bboxes.copy()
         logger = logging.getLogger(name="sqbot")
         logger.debug(f"ClipPointFactory.large_crop_around_point closest_box {closest_bbox}, closest_index {closest_index}")
-        crop = find_max_crop_around_bbox(closest_bbox, other_boxes, heatmap.shape[0], heatmap.shape[1])
+        crop = find_max_crop_around_bbox(closest_bbox, other_boxes, heatmap.shape[1], heatmap.shape[0])
         crop = [c*heatmap_patch_size for c in crop]
         if crop[2]-crop[0] < min_size or crop[3]-crop[1] < min_size:
             return None, None
@@ -238,7 +241,7 @@ class ClipPointFactory():
         return heatmap.numpy()
     
     
-    def generate_heatmap_from_anchors(self, img: np.ndarray, sizes=[32,64,128], strides=[32,64,128], aspects=[0.5,1.0,2.0], smooth_threshold=0.5, image_dir="./outputs", suffix=""):
+    def generate_heatmap_from_anchors(self, img: np.ndarray, sizes=[64,128], strides=[32], aspects=[0.5,1.0,2.0], smooth_threshold=0.5, image_dir="./outputs", suffix=""):
         from detectron2.modeling.anchor_generator import DefaultAnchorGenerator
         transform = transforms.ToTensor()
         img = transform(img).to(self.device)       

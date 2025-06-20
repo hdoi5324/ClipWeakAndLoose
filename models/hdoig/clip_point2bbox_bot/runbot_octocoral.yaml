@@ -12,9 +12,9 @@ bot_parameters:                                 # parameters passed directly to 
   model_access_token: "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"
   pos_class: 7158
   coco_mapping: "Red Cup Smooth"
-  pos_prompts: ["a photo from above of red or orange Gorgonian feather octocorals with a fan-like or feather-like branching pattern, with branches arranged in tree-like structure",
+  pos_prompts: ["a photo from above of red or orange feathery plant",
     "a photo from above of a fan of orange red feather structure",
-  "a photo from above of an orange object in fog"]
+  "a blurry photo from above of a bunch of orange feathers"]
   neg_prompts: ["a photo of a sandy rocky surface", 
                 "a photo of sand and rock surface with some debris", 
                 "a blurry photo with part of some stuff in it"]

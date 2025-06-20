@@ -147,8 +147,10 @@ class ClipPoint2BBox(Annotator):
                 bbox, likelihood = self.clipper.find_local_bbox_from_heatmap(heatmap,
                                                                                    x_px, 
                                                                                    y_px, 
+                                                                                   threshold=0.6,
                                                                                    suffix=f"{self.get_image_name(mediaobj.url)[:-4]}_{x_px}_{y_px}",
-                                                                                   img=img_array)
+                                                                                   img=img_array,
+                                                                                   )
             if bbox is not None:
                 polygon = self.tensor2polygon(bbox)
                 #plgn = [[p[1]*img.width + y_px, p[0]*img.height + x_px] for p in plgn]
@@ -177,7 +179,10 @@ class ClipPoint2BBox(Annotator):
                     #r = self.sqapi.post("/api/point", json_data=data).execute()
                     print("post point")
 
-                loose_crop, other_boxes = self.clipper.large_crop_around_point(heatmap, x_px, y_px, heatmap_patch_size=heatmap_patch)
+                loose_crop, other_boxes = self.clipper.large_crop_around_point(heatmap, x_px, y_px, 
+                        heatmap_patch_size=heatmap_patch,
+                        threshold=0.6
+                        )
                 if loose_crop is not None:
                     self.coco_factory.add_weak_loose_training(mediaobj, point, bbox, polygon, loose_crop, other_boxes)
                 else:
