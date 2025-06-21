@@ -30,6 +30,43 @@ import requests
 ACCESS_TOKEN = ""
 MODEL_ID = "openai/clip-vit-base-patch32"
 
+
+def get_boxes_from_heatmap(heatmap, points, threshold,dummy_size=16):
+    bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=threshold)
+    img_w, img_h = heatmap.shape[:2]
+    point_box_indexes = [None] * len(points)
+
+    # Find index for the box that contains each point
+    for i, p in enumerate(points):
+        for j, box in enumerate(bboxes):
+            if box[0] < p[0] < box[2] and box[1] < p[1] < box[3]:
+                point_box_indexes[i] = j
+    # for points that are not in a box create dummy box
+    for k, idx in enumerate(point_box_indexes):
+        if idx is None:
+            px, py = points[k]
+            dummy_box = [px-dummy_size, py-dummy_size, px+dummy_size, py+dummy_size]
+            dummy_box = [max(0, dummy_box[0]), max(0, dummy_box[1]), min(img_w, dummy_box[2]), min(img_h, dummy_box[3])]
+            dummy_boxes.append(dummy_box)
+    no_point_in_box_indexes = set([k for k in range(len(boxes))]) - set([k for k in point_box_indexes if k is not None])
+    unknown_boxes = boxes[no_point_in_box_indexes] + dummy_boxes
+    known_boxes = [boxes[k] for k in point_box_indexes if k is not None]
+    print(f"unknown_boxes {unknown_boxes}, known_boxes {known_boxes}")
+    return known_boxes, unknown_boxes
+
+def get_annotations_from(image, box_annotations, unknown_boxes):
+    # Iterate through box_annotations,
+
+    
+    # Create complete image
+
+
+
+
+
+    bboxes = [b for b in bboxes if b[0] <= x and b[1] <= y and b[2] >= x and b[3] >= y]  # filter boxes that contain x,y
+    closest_bbox, _ = closest_bounding_box(bboxes, max_x, max_y)
+
 class ClipPointFactory():
     def __init__(self, pos_class: int, pos_prompts: list, neg_prompts: list, model_access_token=ACCESS_TOKEN, model_id=MODEL_ID):
         self.model, self.processor, self.device = self.get_clip_model(model_access_token, model_id)
