@@ -74,6 +74,70 @@ class ClipPoint2BBox(Annotator):
         return counts
     
   
+    def annotate_media_list(self, annotation_set_data, page=1, results_per_page=500):
+        """
+
+        :param annotation_set_data:
+        :param page:
+        :param results_per_page:
+        :return:
+        """
+        annotation_set_id = annotation_set_data.get("id")
+        media_collection_id = annotation_set_data.get("media_collection",{}).get("id")
+        # media_list =self.get_media_collection_media(media_collection_id, page=page, results_per_page=results_per_page)
+        media_list = self.sqapi.get("/api/media", page=page, results_per_page=results_per_page).filter(
+            name="media_collections", op="any", val=dict(name="id", op="eq", val=media_collection_id)
+        ).order_by(field="timestamp_start", direction="asc").execute().json()
+        num_results = media_list.get('num_results')
+
+        counts = dict(media=0, points=0, annotations=0, new_points=0, new_annotations=0)
+
+        for m in media_list.get("objects"):
+            counts['media'] += 1
+            print(f"\nProcessing: media item {counts['media'] + (page-1)*results_per_page} / {num_results}")
+            media_url = m.get('path_best')
+            media_type = m.get("media_type", {}).get("name")
+            mediaobj = SQMediaObject(media_url, media_type=media_type, media_id=m.get('id'))
+
+            # get media annotations. If this frame has not been observed, it will generat the annotations through the request
+            base_annotation_set_id = annotation_set_data.get("parent_id") or annotation_set_data.get("id")
+            media_annotations = self.sqapi.get(f"/api/media/{m.get('id')}/annotations/{base_annotation_set_id}").execute().json()
+            points = media_annotations.get('annotations')
+            counts['points'] += len(points)
+
+            # Get heatmap
+            img = self.get_img(mediaobj, cache_dir=self.cache_dir)
+            if mediaobj.url not in self.heatmap_cache:
+                heatmap = self.clipper.generate_heatmap_from_anchors(img,
+                                                                     suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
+                self.heatmap_cache[mediaobj.url] = heatmap
+            else:
+                heatmap = self.heatmap_cache[mediaobj.url]
+            img_w, img_h = heatmap.shape[:2]
+            
+            # Filter points
+            points_to_process = []
+            for point in points:
+                class_id = point['annotations'][0]['label_id']
+                x = point.get('x')
+                y = point.get('y')
+                if class_id == self.clipper.pos_class and x is not None and y is not None:
+                    points_to_process.append(point)
+            xy_points = [(int(point.get('x')*img_w), int(point.get('y')*img_h)) for point in points_to_process]
+            
+            box_annotations, unknown_boxes = self.clipper.get_boxes_from_heatmap(heatmap, xy_points, threshold=0.5,dummy_size=16)
+            loose_crop_annotations, loose_crops = self.clipper.get_annotations_and_crops_from(img, heatmap, box_annotations, unknown_boxes)
+            self.coco_factory.add_weak_loose_training_for_image_annotations(mediaobj, img, points, 
+                                                                            loose_crop_annotations, loose_crops, 
+                                                                            box_annotations, unknown_boxes)
+            
+        # continue until all images are processed
+        if media_list.get("page") < media_list.get("total_pages"):
+            _counts = self.annotate_media_list(annotation_set_data, page=page+1, results_per_page=results_per_page)
+            for k in counts.keys():
+                counts[k] += _counts[k]
+
+        return counts
     def get_image_name(self, url):
         img_name = os.path.split(url)
         if len(img_name[1]) == 0:

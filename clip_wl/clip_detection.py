@@ -31,41 +31,13 @@ ACCESS_TOKEN = ""
 MODEL_ID = "openai/clip-vit-base-patch32"
 
 
-def get_boxes_from_heatmap(heatmap, points, threshold,dummy_size=16):
-    bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=threshold)
-    img_w, img_h = heatmap.shape[:2]
-    point_box_indexes = [None] * len(points)
-
-    # Find index for the box that contains each point
-    for i, p in enumerate(points):
-        for j, box in enumerate(bboxes):
-            if box[0] < p[0] < box[2] and box[1] < p[1] < box[3]:
-                point_box_indexes[i] = j
-    # for points that are not in a box create dummy box
-    for k, idx in enumerate(point_box_indexes):
-        if idx is None:
-            px, py = points[k]
-            dummy_box = [px-dummy_size, py-dummy_size, px+dummy_size, py+dummy_size]
-            dummy_box = [max(0, dummy_box[0]), max(0, dummy_box[1]), min(img_w, dummy_box[2]), min(img_h, dummy_box[3])]
-            dummy_boxes.append(dummy_box)
-    no_point_in_box_indexes = set([k for k in range(len(boxes))]) - set([k for k in point_box_indexes if k is not None])
-    unknown_boxes = boxes[no_point_in_box_indexes] + dummy_boxes
-    known_boxes = [boxes[k] for k in point_box_indexes if k is not None]
-    print(f"unknown_boxes {unknown_boxes}, known_boxes {known_boxes}")
-    return known_boxes, unknown_boxes
-
-def get_annotations_from(image, box_annotations, unknown_boxes):
-    # Iterate through box_annotations,
-
-    
-    # Create complete image
 
 
 
 
 
-    bboxes = [b for b in bboxes if b[0] <= x and b[1] <= y and b[2] >= x and b[3] >= y]  # filter boxes that contain x,y
-    closest_bbox, _ = closest_bounding_box(bboxes, max_x, max_y)
+
+
 
 class ClipPointFactory():
     def __init__(self, pos_class: int, pos_prompts: list, neg_prompts: list, model_access_token=ACCESS_TOKEN, model_id=MODEL_ID):
@@ -133,6 +105,56 @@ class ClipPointFactory():
             joined_image.save(os.path.join(image_dir, f"point2box_{suffix}.jpg"))
         return trial_patch_coords[idx_max], scores[idx_max]
 
+    def get_boxes_from_heatmap(self, heatmap, points, threshold,dummy_size=16):
+        bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=threshold)
+        img_w, img_h = heatmap.shape[:2]
+        point_box_indexes = [None] * len(points)
+    
+        # Find index for the box that contains each point
+        for j, box in enumerate(bboxes):
+            for i, p in enumerate(points):
+                if box[0] <= p[0] <= box[2] and box[1] <= p[1] <= box[3]:
+                    point_box_indexes[i] = j
+                    continue
+        print(f"point_box_indexes {point_box_indexes}, bboxes {bboxes}, points {points}")
+        # for points that are not in a box create dummy box
+        dummy_boxes = []
+        for k, idx in enumerate(point_box_indexes):
+            if idx is None:
+                px, py = points[k]
+                dummy_box = [px-dummy_size, py-dummy_size, px+dummy_size, py+dummy_size]
+                dummy_box = [max(0, dummy_box[0]), max(0, dummy_box[1]), min(img_w, dummy_box[2]), min(img_h, dummy_box[3])]
+                dummy_boxes.append(dummy_box)
+        no_point_in_box_indexes = list(set([k for k in range(len(bboxes))]) - set([k for k in point_box_indexes if k is not None]))
+        unknown_boxes = [bboxes[k] for k in no_point_in_box_indexes]
+        unknown_boxes += dummy_boxes
+        known_boxes = [bboxes[k] for k in list(set(point_box_indexes)) if k is not None]
+        print(f"unknown_boxes {unknown_boxes}, known_boxes {known_boxes}")
+        return known_boxes, unknown_boxes
+    
+    def get_annotations_and_crops_from(self, image, heatmap, box_annotations, unknown_boxes):
+        # Iterate through box_annotations and find the largest crop that doesn't overlap with unknown_boxes
+        # Find all annotations within the large crop.
+        crops = []
+        annotations = []
+        for i, ann_box in enumerate(box_annotations):
+            # Find largest crop around ann_box up to unknown_boxes
+            anns = []
+            crop = self.large_crop_around_box(heatmap, ann_box, unknown_boxes, min_size=64)
+            if crop is None:
+                continue
+            
+            # Find box_annotations in that crop
+            for j in range(len(box_annotations)):
+                # Check if box is in crop
+                obox = box_annotations[j]
+                overlap = intersection_of_boxes(obox, crop)
+                if overlap is not None:
+                    anns.append(overlap)
+            crops.append(crop)  
+            annotations.append(anns)
+        return annotations, crops
+    
     def clip_bbox_from_point_local_heatmap(self, img_array, x, y, heatmap_patch=1, n_heatmap_patch=512, threshold=0.5, suffix="", image_dir="./outputs"):
         big_patch_half = int(heatmap_patch * n_heatmap_patch / 2)
         big_patch = img_array[max(0,y-big_patch_half):min(y+big_patch_half,img_array.shape[0]), max(0,x-big_patch_half):min(x+big_patch_half,img_array.shape[1]), :]
@@ -239,6 +261,16 @@ class ClipPointFactory():
         other_boxes = [[c*heatmap_patch_size for c in bb] for bb in other_boxes]
         return crop, other_boxes
 
+    
+    def large_crop_around_box(self, heatmap, target_box, bounding_boxes, min_size=64):
+        logger = logging.getLogger(name="sqbot")
+        crop = find_max_crop_around_bbox(target_box, bounding_boxes, heatmap.shape[1], heatmap.shape[0])
+        if crop is None:
+            return None
+        if crop[2]-crop[0] < min_size or crop[3]-crop[1] < min_size:
+            return None
+        return crop
+        
     def get_bboxes_from_heatmap(self, heatmap, threshold=0.8, min_size=16, method="contours"):
         if method == "find_objects":
             filtered_array = heatmap > threshold
@@ -278,7 +310,7 @@ class ClipPointFactory():
         return heatmap.numpy()
     
     
-    def generate_heatmap_from_anchors(self, img: np.ndarray, sizes=[64,128], strides=[32], aspects=[0.5,1.0,2.0], smooth_threshold=0.5, image_dir="./outputs", suffix=""):
+    def generate_heatmap_from_anchors(self, img: np.ndarray, sizes=[64,128], strides=[64], aspects=[0.5,1.0,2.0], smooth_threshold=0.5, image_dir="./outputs", suffix=""):
         from detectron2.modeling.anchor_generator import DefaultAnchorGenerator
         transform = transforms.ToTensor()
         img = transform(img).to(self.device)       
@@ -404,6 +436,19 @@ def check_bbox_overlap(box1, box2):
     overlap_y1 = min(y1_1, y1_2)
     return overlap_x0 < overlap_x1 and overlap_y0 < overlap_y1
 
+def intersection_of_boxes(box1, box2):
+    x0_1, y0_1, x1_1, y1_1 = box1
+    x0_2, y0_2, x1_2, y1_2 = box2
+    overlap_x0 = max(x0_1, x0_2)
+    overlap_y0 = max(y0_1, y0_2)
+    overlap_x1 = min(x1_1, x1_2)
+    overlap_y1 = min(y1_1, y1_2)
+
+    # Check if there is an actual overlap
+    if overlap_x0 < overlap_x1 and overlap_y0 < overlap_y1:
+        return [overlap_x0, overlap_y0, overlap_x1, overlap_y1]
+    else:
+        return None
 
 def find_max_crop_around_bbox(tgt_bbox, other_boxes, img_height, img_width):
     logger = logging.getLogger(name="sqbot")

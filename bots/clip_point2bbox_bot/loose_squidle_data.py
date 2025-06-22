@@ -49,7 +49,7 @@ class LooseSquidleData(SquidleData):
             self.split_dict[self.split].append(cropped_path)
             
             # Create image and annotation data dictionaries and store under path
-            img_data = {'filename': cropped_filename,
+            img_data = {'file_name': cropped_filename,
                         'height': cropped_pil.height,
                         'width': cropped_pil.width,
                         'id': point['id'],}
@@ -63,7 +63,74 @@ class LooseSquidleData(SquidleData):
             self.media_dict[cropped_path] = img_data, [annotation]
 
 
+    def add_weak_loose_training_for_image_annotations(self, mediaobj, img, points, ann_bboxes, loose_crops, all_annotations, unknown_boxes=None):
+        # Get image, crop it and save it
+        image_filename = get_image_name(mediaobj.url)
+        #img = mediaobj.data()
+        #img = Image.fromarray(img) if isinstance(img, np.ndarray) else img 
+        point = points[0]
+        for n, (loose_crop, anns) in enumerate(zip(loose_crops, ann_bboxes)):
+            cropped_filename = f"{image_filename[:-4]}_{n}{image_filename[-4:]}"
+            logger.info(f"Mediaobj url: {mediaobj.url} cropping with loose crop {loose_crop}")
+
+            cropped_pil = img.crop(loose_crop)
+            cropped_path = os.path.join(self.image_dir, cropped_filename)
+            cropped_pil.save(cropped_path)
+            self.split_dict[self.split].append(cropped_path)
+            
+            # Create image and annotation data dictionaries and store under path
+            img_data = {'file_name': cropped_filename,
+                        'height': cropped_pil.height,
+                        'width': cropped_pil.width,
+                        'id': f"{mediaobj.id}_{n}",
+                        }
+            squidle_anns = []
+            for ann_bbox in anns:
+                squidle_ann = point['annotations'][0]
+                coco_bbox = [ann_bbox[0]-loose_crop[0], ann_bbox[1]-loose_crop[1], ann_bbox[2]-ann_bbox[0], ann_bbox[3]-ann_bbox[1]] # xywh
+                #coco_polygon = 
+                annotation = {'bbox': coco_bbox, # x0, y0, width, height
+                              'category': self.sq_id_to_cat_id.get(squidle_ann['label_id'], 0), 
+                              #'polygon': ann_polygon, 
+                              'source': 'clip_bot'}
+                squidle_anns.append(annotation)
+            self.media_dict[cropped_path] = img_data, squidle_anns
+            
+        if unknown_boxes is not None:
+            erased_filename = f"{image_filename[:-4]}_erased{image_filename[-4:]}"
+            logger.info(f"Mediaobj url: {mediaobj.url} erasing boxes with unknown objects {unknown_boxes}")
+
+            erased_pil = add_white_noise_to_boxes(img, unknown_boxes)
+            erased_path = os.path.join(self.image_dir, erased_filename)
+            erased_pil.save(erased_path)
+            self.split_dict[self.split].append(erased_path)
+            img_data = {'file_name': erased_filename,
+                        'height': erased_pil.height,
+                        'width': erased_pil.width,
+                        'id': f"{mediaobj.id}_erased",
+                        }
+            squidle_anns = []
+            for ann_bbox in all_annotations:
+                squidle_ann = point['annotations'][0]
+                coco_bbox = [ann_bbox[0]-loose_crop[0], ann_bbox[1]-loose_crop[1], ann_bbox[2]-ann_bbox[0], ann_bbox[3]-ann_bbox[1]] # xywh
+                annotation = {'bbox': coco_bbox, # x0, y0, width, height
+                              'category': self.sq_id_to_cat_id.get(squidle_ann['label_id'], 0), 
+                              #'polygon': ann_polygon, 
+                              'source': 'clip_bot'}
+                squidle_anns.append(annotation)
+            self.media_dict[erased_path] = img_data, squidle_anns
+                
     def get_image_data(self, split, i):
         img_path = self.split_dict[split][i]
         img_data, image_annotations = self.media_dict[img_path]
         return img_data, image_annotations, img_path
+
+
+def add_white_noise_to_boxes(image, boxes):
+    img_array = np.array(image)
+
+    for x0, y0, x1, y1 in boxes:
+        noise = np.random.randint(0, 256, (y1 - y0, x1 - x0, 3), dtype=np.uint8)
+        img_array[y0:y1, x0:x1] = noise
+
+    return Image.fromarray(img_array)
