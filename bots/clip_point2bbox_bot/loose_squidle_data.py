@@ -111,8 +111,8 @@ class LooseSquidleData(SquidleData):
                         }
             squidle_anns = []
             for ann_bbox in all_annotations:
-                squidle_ann = point['annotations'][0]
-                coco_bbox = [ann_bbox[0]-loose_crop[0], ann_bbox[1]-loose_crop[1], ann_bbox[2]-ann_bbox[0], ann_bbox[3]-ann_bbox[1]] # xywh
+                squidle_ann = point['annotations'][0] # assumes only one class being processed.
+                coco_bbox = [ann_bbox[0], ann_bbox[1], ann_bbox[2]-ann_bbox[0], ann_bbox[3]-ann_bbox[1]] # xywh
                 annotation = {'bbox': coco_bbox, # x0, y0, width, height
                               'category': self.sq_id_to_cat_id.get(squidle_ann['label_id'], 0), 
                               #'polygon': ann_polygon, 

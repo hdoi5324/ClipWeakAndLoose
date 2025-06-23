@@ -105,7 +105,7 @@ class ClipPointFactory():
             joined_image.save(os.path.join(image_dir, f"point2box_{suffix}.jpg"))
         return trial_patch_coords[idx_max], scores[idx_max]
 
-    def get_boxes_from_heatmap(self, heatmap, points, threshold,dummy_size=16):
+    def get_boxes_from_heatmap(self, heatmap, points, threshold, dummy_size=16, img=None, suffix="", image_dir="./outputs"):
         bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=threshold)
         img_w, img_h = heatmap.shape[:2]
         point_box_indexes = [None] * len(points)
@@ -115,7 +115,6 @@ class ClipPointFactory():
             for i, p in enumerate(points):
                 if box[0] <= p[0] <= box[2] and box[1] <= p[1] <= box[3]:
                     point_box_indexes[i] = j
-                    continue
         print(f"point_box_indexes {point_box_indexes}, bboxes {bboxes}, points {points}")
         # for points that are not in a box create dummy box
         dummy_boxes = []
@@ -126,10 +125,27 @@ class ClipPointFactory():
                 dummy_box = [max(0, dummy_box[0]), max(0, dummy_box[1]), min(img_w, dummy_box[2]), min(img_h, dummy_box[3])]
                 dummy_boxes.append(dummy_box)
         no_point_in_box_indexes = list(set([k for k in range(len(bboxes))]) - set([k for k in point_box_indexes if k is not None]))
-        unknown_boxes = [bboxes[k] for k in no_point_in_box_indexes]
-        unknown_boxes += dummy_boxes
+        no_point_in_box = [bboxes[k] for k in no_point_in_box_indexes]
+        unknown_boxes = no_point_in_box + dummy_boxes
         known_boxes = [bboxes[k] for k in list(set(point_box_indexes)) if k is not None]
         print(f"unknown_boxes {unknown_boxes}, known_boxes {known_boxes}")
+        if len(suffix) > 0:
+            img_filename = os.path.join(image_dir, f"heatmap_with_boxes_{suffix}.jpg")
+            plt.figure()
+            fig, ax = plt.subplots(1, 2, figsize=(15,5))
+            if img is not None:
+                ax[0].imshow(img, aspect='auto')
+                for x, y in points:
+                    ax[0].scatter([x], [y], color='w', s=20)
+            im1 = ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
+            _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
+            for x, y in points:
+                ax[1].scatter([x], [y], color='w', s=20)
+            for boxes, colour in [(known_boxes, 'blue'), (no_point_in_box, 'red'), (dummy_boxes, 'purple')]:
+                for bb in boxes:
+                    rect = plt.Rectangle((bb[0], bb[1]), bb[2]-bb[0], bb[3]-bb[1], fill=False, edgecolor=colour, linewidth=3)
+                    ax[1].add_patch(rect)       
+            plt.savefig(img_filename)
         return known_boxes, unknown_boxes
     
     def get_annotations_and_crops_from(self, image, heatmap, box_annotations, unknown_boxes):

@@ -60,7 +60,7 @@ class ClipPoint2BBox(Annotator):
             
         # CHANGE HERE
         #self.coco_factory.setup_directories(f"loose_{annotation_set['id']}")  #todo: change back
-        self.coco_factory.setup_directories(f"loose_test")
+        self.coco_factory.setup_directories(f"loose_urchin")
 
         # END CHANGE
         
@@ -108,8 +108,7 @@ class ClipPoint2BBox(Annotator):
             # Get heatmap
             img = self.get_img(mediaobj, cache_dir=self.cache_dir)
             if mediaobj.url not in self.heatmap_cache:
-                heatmap = self.clipper.generate_heatmap_from_anchors(img,
-                                                                     suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
+                heatmap = self.clipper.generate_heatmap_from_anchors(img)
                 self.heatmap_cache[mediaobj.url] = heatmap
             else:
                 heatmap = self.heatmap_cache[mediaobj.url]
@@ -125,7 +124,8 @@ class ClipPoint2BBox(Annotator):
                     points_to_process.append(point)
             xy_points = [(int(point.get('x')*img_w), int(point.get('y')*img_h)) for point in points_to_process]
             
-            box_annotations, unknown_boxes = self.clipper.get_boxes_from_heatmap(heatmap, xy_points, threshold=0.5,dummy_size=16)
+            box_annotations, unknown_boxes = self.clipper.get_boxes_from_heatmap(heatmap, xy_points, threshold=0.5, dummy_size=64, 
+                                                                                 img=img, suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
             loose_crop_annotations, loose_crops = self.clipper.get_annotations_and_crops_from(img, heatmap, box_annotations, unknown_boxes)
             self.coco_factory.add_weak_loose_training_for_image_annotations(mediaobj, img, points, 
                                                                             loose_crop_annotations, loose_crops, 
