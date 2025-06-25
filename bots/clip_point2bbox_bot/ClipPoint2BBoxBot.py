@@ -74,7 +74,7 @@ class ClipPoint2BBox(Annotator):
         return counts
     
   
-    def annotate_media_list(self, annotation_set_data, page=1, results_per_page=500):
+    def annotate_media_list(self, annotation_set_data, page=1, results_per_page=200):
         """
 
         :param annotation_set_data:
@@ -124,7 +124,7 @@ class ClipPoint2BBox(Annotator):
                     points_to_process.append(point)
             xy_points = [(int(point.get('x')*img_w), int(point.get('y')*img_h)) for point in points_to_process]
             
-            box_annotations, unknown_boxes = self.clipper.get_boxes_from_heatmap(heatmap, xy_points, threshold=0.5, dummy_size=64, 
+            box_annotations, unknown_boxes = self.clipper.get_boxes_from_heatmap(heatmap, xy_points, threshold=0.7, dummy_size=64, 
                                                                                  img=img, suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
             loose_crop_annotations, loose_crops = self.clipper.get_annotations_and_crops_from(img, heatmap, box_annotations, unknown_boxes)
             self.coco_factory.add_weak_loose_training_for_image_annotations(mediaobj, img, points, 
@@ -132,6 +132,7 @@ class ClipPoint2BBox(Annotator):
                                                                             box_annotations, unknown_boxes)
             
         # continue until all images are processed
+        generate_coco_annotations(self.coco_factory, self.coco_factory.annotation_path, self.coco_factory.coco_mapping_list)
         if media_list.get("page") < media_list.get("total_pages"):
             _counts = self.annotate_media_list(annotation_set_data, page=page+1, results_per_page=results_per_page)
             for k in counts.keys():

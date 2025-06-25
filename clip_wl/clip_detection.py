@@ -21,6 +21,7 @@ from torchvision import transforms
 from scipy.ndimage import label, find_objects
        
 
+from detectron2.modeling.anchor_generator import DefaultAnchorGenerator
 from transformers import CLIPProcessor, CLIPModel, CLIPVisionModel, CLIPConfig
 import clip
 #import open_clip
@@ -326,8 +327,7 @@ class ClipPointFactory():
         return heatmap.numpy()
     
     
-    def generate_heatmap_from_anchors(self, img: np.ndarray, sizes=[64,128], strides=[64], aspects=[0.5,1.0,2.0], smooth_threshold=0.5, image_dir="./outputs", suffix=""):
-        from detectron2.modeling.anchor_generator import DefaultAnchorGenerator
+    def generate_heatmap_from_anchors(self, img: np.ndarray, sizes=[64,128], strides=[32, 64], aspects=[1.0], smooth_threshold=0.2, image_dir="./outputs", suffix=""):
         transform = transforms.ToTensor()
         img = transform(img).to(self.device)       
         anchor_generator = DefaultAnchorGenerator(sizes=sizes, aspect_ratios=aspects, strides=strides)

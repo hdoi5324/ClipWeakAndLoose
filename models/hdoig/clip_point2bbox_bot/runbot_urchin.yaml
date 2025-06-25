@@ -12,9 +12,7 @@ bot_parameters:                                 # parameters passed directly to 
   model_access_token: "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"
   pos_class: 13029
   coco_mapping: "Black Spiny Urchin"
-  pos_prompts: ["a photo of black spiny urchin in blue green water", 
-                "a photo of a black spiky ball underwater", 
-                "a photo of part of a black spiny urchin"]
+  pos_prompts: ["a photo of a single black sea urchin"]
   neg_prompts: ["a photo of a sandy rocky surface", 
                 "a photo of sand and rock surface with some debris", 
                 "a blurry photo with part of some stuff in it"]
@@ -32,7 +30,7 @@ properties:                                     # information about what this mo
   is_real_science: false                        # is intended for real science, or just experimental
 annotation_set_parameters:
 #  user_group_id: 357
-  annotation_set_id: "17476"
+  annotation_set_id: "17478"
 #  affiliation_group_id: "?"
 #  after_date: "2023-10-05"
 #  media_count_max: "200"
