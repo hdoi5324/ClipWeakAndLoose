@@ -10,6 +10,7 @@ bot_parameters:                                 # parameters passed directly to 
   non_supplementary: false                      # creating a supplementary set (with suggestions) instead of label directly
   email_results: true                          # whether to email annotation_set owner upon completion
   model_access_token: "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"
+  n_from_page: 5 # Default is None to process all records from page
   pos_class: 7158
   coco_mapping: "Red Cup Smooth"
   pos_prompts: ["a photo from above of red or orange feathery plant",

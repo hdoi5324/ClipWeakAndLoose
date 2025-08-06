@@ -40,7 +40,7 @@ class LooseSquidleData(SquidleData):
         if loose_crop is not None:
             image_filename = get_image_name(mediaobj.url)
             cropped_filename = f"{image_filename[:-4]}_{point['id']}{image_filename[-4:]}"
-            logger.info(f"Mediaobj url: {mediaobj.url} cropping with loose crop {loose_crop}")
+            logger.debug(f"Mediaobj url: {mediaobj.url} cropping with loose crop {loose_crop}")
             img = mediaobj.data()
             img = Image.fromarray(img) if isinstance(img, np.ndarray) else img
             cropped_pil = img.crop(loose_crop)
@@ -71,7 +71,7 @@ class LooseSquidleData(SquidleData):
         point = points[0]
         for n, (loose_crop, anns) in enumerate(zip(loose_crops, ann_bboxes)):
             cropped_filename = f"{image_filename[:-4]}_{n}{image_filename[-4:]}"
-            logger.info(f"Mediaobj url: {mediaobj.url} cropping with loose crop {loose_crop}")
+            logger.debug(f"Mediaobj url: {mediaobj.url} cropping with loose crop {loose_crop}")
 
             cropped_pil = img.crop(loose_crop)
             cropped_path = os.path.join(self.image_dir, cropped_filename)

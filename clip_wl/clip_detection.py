@@ -1,4 +1,4 @@
-
+import sys
 import os
 from glob import glob
 import logging
@@ -19,10 +19,18 @@ from PIL import Image
 import matplotlib.pyplot as plt
 from torchvision import transforms
 from scipy.ndimage import label, find_objects
-       
+from skimage import measure
+
 
 from detectron2.modeling.anchor_generator import DefaultAnchorGenerator
 from transformers import CLIPProcessor, CLIPModel, CLIPVisionModel, CLIPConfig
+
+
+# Add the path to the sam2 package
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'sam2')))
+
+from sam2.build_sam import build_sam2
+from sam2.sam2_image_predictor import SAM2ImagePredictor
 import clip
 #import open_clip
 import torch
@@ -41,22 +49,28 @@ MODEL_ID = "openai/clip-vit-base-patch32"
 
 
 class ClipPointFactory():
-    def __init__(self, pos_class: int, pos_prompts: list, neg_prompts: list, model_access_token=ACCESS_TOKEN, model_id=MODEL_ID):
-        self.model, self.processor, self.device = self.get_clip_model(model_access_token, model_id)
+    def __init__(self, pos_class: int, pos_prompts: list, neg_prompts: list, 
+                 model_access_token=ACCESS_TOKEN, model_id=MODEL_ID):
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.sam2_predictor = self.get_sam2_predictor(self.device)
+        self.model, self.processor = self.get_clip_model(model_access_token, model_id, device=self.device)
     
         self.pos_class = pos_class
         self.neg_prompts = neg_prompts
         self.pos_prompts = pos_prompts
+
         
-    def get_clip_model(self, access_token, model_id=MODEL_ID):
-        # define processor and model
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-    
-        # CLIPModel
+    def get_clip_model(self, access_token, model_id=MODEL_ID, device="cuda"):
         model = CLIPModel.from_pretrained(model_id, token=access_token)
         processor = CLIPProcessor.from_pretrained(model_id, token=access_token)
         model.to(device)
-        return model, processor, device
+        return model, processor
+    
+    def get_sam2_predictor(self, device="cuda"):
+        sam2_checkpoint = "./models/sam2.1_hiera_large.pt"
+        model_cfg = "configs/sam2.1/sam2.1_hiera_l.yaml"
+        sam2_model = build_sam2(model_cfg, sam2_checkpoint, device=device)
+        return SAM2ImagePredictor(sam2_model)
 
     def clip_bbox_from_point_simple(self, img_array, x, y, stride=16, patch_range=[24, 256, 48], suffix="", image_dir="./outputs"):
     
@@ -106,30 +120,63 @@ class ClipPointFactory():
             joined_image.save(os.path.join(image_dir, f"point2box_{suffix}.jpg"))
         return trial_patch_coords[idx_max], scores[idx_max]
 
+    ### Using this method
     def get_boxes_from_heatmap(self, heatmap, points, threshold, dummy_size=16, img=None, suffix="", image_dir="./outputs"):
+        logger = logging.getLogger(name="sqbot")
+        self.sam2_predictor.set_image(np.array(img))
         bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=threshold)
         img_w, img_h = heatmap.shape[:2]
         point_box_indexes = [None] * len(points)
+        low_confidence_points = []
     
         # Find index for the box that contains each point
         for j, box in enumerate(bboxes):
             for i, p in enumerate(points):
                 if box[0] <= p[0] <= box[2] and box[1] <= p[1] <= box[3]:
                     point_box_indexes[i] = j
-        print(f"point_box_indexes {point_box_indexes}, bboxes {bboxes}, points {points}")
+        logger.info(f"point_box_indexes {point_box_indexes}, bboxes {bboxes}, points {points}")
         # for points that are not in a box create dummy box
-        dummy_boxes = []
+        low_confidence_with_point, high_confidence_with_point = [], []
         for k, idx in enumerate(point_box_indexes):
             if idx is None:
+                low_confidence_points.append(points[k])
                 px, py = points[k]
                 dummy_box = [px-dummy_size, py-dummy_size, px+dummy_size, py+dummy_size]
                 dummy_box = [max(0, dummy_box[0]), max(0, dummy_box[1]), min(img_w, dummy_box[2]), min(img_h, dummy_box[3])]
-                dummy_boxes.append(dummy_box)
+                input_box = dummy_box
+            else:
+                input_box = bboxes[point_box_indexes[k]]
+            input_points = [points[k]]
+            input_label = np.array([1])
+            masks, scores, logits = self.sam2_predictor.predict(
+                point_coords=input_points,
+                point_labels=input_label,
+                box=input_box,
+                multimask_output=True,
+            )
+            top_bbox = input_box
+            top_score = 0.0
+            found_new_box = False
+            for m_idx in range(len(masks)): 
+                mask = masks[m_idx]
+                new_box = polygon_to_bbox(mask_to_polygon(mask)[0])
+                if is_point_inside_box(points[k], new_box):
+                    top_bbox = new_box
+                    found_new_box = True
+                    top_score = scores[m_idx]
+                    break
+            if idx is None:
+                low_confidence_with_point.append(top_bbox)
+            else:
+                high_confidence_with_point.append(top_bbox)
+            logger.info(f"found_new_box {found_new_box} mask_index {m_idx if found_new_box else 'n/a'} top_score {top_score:.2f}, old_box {input_box}, new_box {top_bbox}")
+
         no_point_in_box_indexes = list(set([k for k in range(len(bboxes))]) - set([k for k in point_box_indexes if k is not None]))
-        no_point_in_box = [bboxes[k] for k in no_point_in_box_indexes]
-        unknown_boxes = no_point_in_box + dummy_boxes
-        known_boxes = [bboxes[k] for k in list(set(point_box_indexes)) if k is not None]
-        print(f"unknown_boxes {unknown_boxes}, known_boxes {known_boxes}")
+        high_confidence_no_point = [bboxes[k] for k in no_point_in_box_indexes]
+        #high_confidence_with_point = [bboxes[k] for k in list(set(point_box_indexes)) if k is not None]
+        logger.info(f"high_confidence_with_point {high_confidence_with_point}, high_confidence_no_point {high_confidence_no_point}")
+        
+        # Save image with boxes
         if len(suffix) > 0:
             img_filename = os.path.join(image_dir, f"heatmap_with_boxes_{suffix}.jpg")
             plt.figure()
@@ -142,12 +189,13 @@ class ClipPointFactory():
             _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
             for x, y in points:
                 ax[1].scatter([x], [y], color='w', s=20)
-            for boxes, colour in [(known_boxes, 'blue'), (no_point_in_box, 'red'), (dummy_boxes, 'purple')]:
+            for boxes, colour in [(high_confidence_with_point, 'blue'), (high_confidence_no_point, 'red'), (low_confidence_with_point, 'purple')]:
                 for bb in boxes:
                     rect = plt.Rectangle((bb[0], bb[1]), bb[2]-bb[0], bb[3]-bb[1], fill=False, edgecolor=colour, linewidth=3)
-                    ax[1].add_patch(rect)       
+                    ax[1].add_patch(rect) 
+            plt.title(f"Threshold {threshold:.2f}")
             plt.savefig(img_filename)
-        return known_boxes, unknown_boxes
+        return high_confidence_with_point, high_confidence_no_point, low_confidence_points, low_confidence_with_point
     
     def get_annotations_and_crops_from(self, image, heatmap, box_annotations, unknown_boxes):
         # Iterate through box_annotations and find the largest crop that doesn't overlap with unknown_boxes
@@ -160,7 +208,10 @@ class ClipPointFactory():
             crop = self.large_crop_around_box(heatmap, ann_box, unknown_boxes, min_size=64)
             if crop is None:
                 continue
-            
+            crops.append(crop)  
+        
+        crops = list(set([tuple(crop) for crop in crops]))
+        for crop in crops:
             # Find box_annotations in that crop
             for j in range(len(box_annotations)):
                 # Check if box is in crop
@@ -168,7 +219,6 @@ class ClipPointFactory():
                 overlap = intersection_of_boxes(obox, crop)
                 if overlap is not None:
                     anns.append(overlap)
-            crops.append(crop)  
             annotations.append(anns)
         return annotations, crops
     
@@ -280,11 +330,13 @@ class ClipPointFactory():
 
     
     def large_crop_around_box(self, heatmap, target_box, bounding_boxes, min_size=64):
-        logger = logging.getLogger(name="sqbot")
+        img_w, img_h = heatmap.shape[:2]
         crop = find_max_crop_around_bbox(target_box, bounding_boxes, heatmap.shape[1], heatmap.shape[0])
         if crop is None:
             return None
         if crop[2]-crop[0] < min_size or crop[3]-crop[1] < min_size:
+            return None
+        if crop[3] >= (img_h-1) and crop[2] >= (img_w-1) and crop[0]<1 and crop[1]<1:
             return None
         return crop
         
@@ -370,7 +422,7 @@ class ClipPointFactory():
                 runs[b[0]:b[2], b[1]:b[3]] += 1
 
         scores = scores/runs
-        scores = np.clip(scores-smooth_threshold, 0, np.inf)
+        #scores = np.clip(scores-smooth_threshold, 0, np.inf)
         heatmap = (scores - scores.min()) / (scores.max() - scores.min())
         
         if len(suffix) > 0:
@@ -379,7 +431,7 @@ class ClipPointFactory():
             fig, ax = plt.subplots(1, 2, figsize=(15,5))
             ax[0].imshow(image, aspect='auto')
             im1 = ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
-            _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
+            #_ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
             fig.savefig(os.path.join(image_dir, f"heatmap_from_anchors_{suffix}.jpg"))
             np.save(os.path.join(image_dir, f"heatmap_{suffix}.npy"), heatmap.numpy())
 
@@ -443,6 +495,37 @@ def closest_bounding_box(boxes, x, y):
     return boxes[closest_index], closest_index
 
 
+
+def mask_to_polygon(mask, tolerance=3.0):
+    contours = measure.find_contours(mask, 0.5, positive_orientation='low')
+    polygons = []
+    for contour in contours:
+        contour = np.flip(contour, axis=1)
+        simplified_contour = measure.approximate_polygon(contour, tolerance)
+        polygons.append(simplified_contour.tolist())
+
+    return polygons
+
+def polygon_to_bbox(polygon, format="xyxy"):
+    min_x = int(np.min([p[0] for p in polygon]))
+    max_x = int(np.max([p[0] for p in polygon]))
+    min_y = int(np.min([p[1] for p in polygon]))
+    max_y = int(np.max([p[1] for p in polygon]))
+    if format == "xyxy":
+        return [min_x, min_y, max_x, max_y]
+    elif format == "xywh":
+        return [min_x, min_y, max_x - min_x, max_y - min_y]
+    
+def is_point_inside_box(xy, box_xyxy):
+    [x1, y1, x2, y2] = box_xyxy
+    x, y = xy
+    left = min(x1, x2)
+    right = max(x1, x2)
+    top = min(y1, y2)
+    bottom = max(y1, y2)
+    return left <= x <= right and top <= y <= bottom
+
+
 def check_bbox_overlap(box1, box2):
     x0_1, y0_1, x1_1, y1_1 = box1
     x0_2, y0_2, x1_2, y1_2 = box2
@@ -494,7 +577,7 @@ def find_max_crop_around_bbox(tgt_bbox, other_boxes, img_height, img_width):
                 other_boxes = [item for i, item in enumerate(other_boxes) if i not in indexes_overlapped]
         if not any(x is None for x in new_max_crop):
             break
-    logger.info(f"Found max crop: {new_max_crop} in {loop} iterations.")
+    logger.debug(f"Found max crop: {new_max_crop} in {loop} iterations.")
     return new_max_crop
 
 

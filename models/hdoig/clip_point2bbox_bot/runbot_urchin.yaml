@@ -6,16 +6,16 @@ model_url: null                                 # this bot just randomly picks l
 #model_file: model_final.pth                                # if this had a model, this is where it would live (for auto-download)
 label_map_file: clip_label_map_urchin.json   # the path to the label_map file (relative to this yaml file)
 bot_parameters:                                 # parameters passed directly to the bot class, in this case RandoBOT
-  prob_thresh: 0.2                              # probability threshold for submitted labels, only submitted if p > prob_thresh
+  prob_thresh: 0.7                             # probability threshold for submitted labels, only submitted if p > prob_thresh
   non_supplementary: false                      # creating a supplementary set (with suggestions) instead of label directly
   email_results: true                          # whether to email annotation_set owner upon completion
   model_access_token: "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"
+  n_from_page: 200 # Default is None to process all records from page
   pos_class: 13029
   coco_mapping: "Black Spiny Urchin"
-  pos_prompts: ["a photo of a single black sea urchin"]
+  pos_prompts: ["a photo of a single black spiny sea urchin", "a photo in low light of a single black spiny sea urchin"]
   neg_prompts: ["a photo of a sandy rocky surface", 
-                "a photo of sand and rock surface with some debris", 
-                "a blurry photo with part of some stuff in it"]
+                "a photo of sand and rock surface with some debris"]
   verbosity: 2  # 1,2,3                        # level of output on cli during execution
 metadata:                                       # metadata to attach to the supplementary annotation_set
   version: 0.1                                  # ML model version
