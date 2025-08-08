@@ -5,6 +5,7 @@ python 3.10
 pytorch 
 clip
 transformers
+skimage
 pip install sqapi
 
 ## Submodules

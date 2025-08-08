@@ -186,7 +186,7 @@ class ClipPointFactory():
                 for x, y in points:
                     ax[0].scatter([x], [y], color='w', s=20)
             im1 = ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
-            _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
+            #_ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
             for x, y in points:
                 ax[1].scatter([x], [y], color='w', s=20)
             for boxes, colour in [(high_confidence_with_point, 'blue'), (high_confidence_no_point, 'red'), (low_confidence_with_point, 'purple')]:
@@ -297,7 +297,7 @@ class ClipPointFactory():
                 ax[0].scatter([x], [y], color='b', s=20)
             im1 = ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
             ax[1].scatter([x], [y], color='white', s=20)
-            _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
+            #_ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
             if closest_bbox is not None:
                 rect = plt.Rectangle((closest_bbox[0], closest_bbox[1]), closest_bbox[2]-closest_bbox[0], closest_bbox[3]-closest_bbox[1], 
                                                   fill=False, edgecolor='r', linewidth=3)
@@ -373,7 +373,7 @@ class ClipPointFactory():
             fig, ax = plt.subplots(1, 2, figsize=(15,5))
             ax[0].imshow(image, aspect='auto')
             im1 = ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
-            _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
+            #_ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
             fig.savefig(os.path.join(image_dir, f"heatmap_{suffix}.jpg"))
             np.save(os.path.join(image_dir, f"heatmap_{suffix}.npy"), heatmap)
         return heatmap.numpy()

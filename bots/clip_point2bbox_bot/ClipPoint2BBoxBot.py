@@ -1,21 +1,19 @@
-import random
 import os
+import sys
 import numpy as np
 
 from PIL import Image
 import cv2
 
 from sqapi.annotate import Annotator
-from sqapi.request import query_filter as qf
 from sqapi.helpers import cli_init, create_parser
 from sqapi.media import SQMediaObject
 
-import torch
-
-
 from clip_wl.clip_detection import ClipPointFactory
 from bots.clip_point2bbox_bot.loose_squidle_data import LooseSquidleData
-from AnnotationMapping.source.coco_mapping.generate_coco_annotations import generate_coco_annotations
+
+sys.path.append(os.path.join(os.getcwd(), './AnnotationMapping/source'))
+from coco_mapping.generate_coco_annotations import generate_coco_annotations
 
 from scipy.ndimage import label, find_objects
 

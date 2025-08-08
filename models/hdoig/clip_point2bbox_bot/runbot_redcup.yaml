@@ -10,7 +10,7 @@ bot_parameters:                                 # parameters passed directly to 
   non_supplementary: false                      # creating a supplementary set (with suggestions) instead of label directly
   email_results: true                          # whether to email annotation_set owner upon completion
   model_access_token: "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"
-  n_from_page: 100 # Default is None to process all records from page
+  n_from_page: 1 # Default is None to process all records from page
   pos_class: 7111
   coco_mapping: "Red Cup Smooth"
   pos_prompts: ["a photo from above tightly cropped around a red pink heart shaped object", 
@@ -18,8 +18,7 @@ bot_parameters:                                 # parameters passed directly to 
                 "a photo from above tightly cropped around a purple pink frisbee", 
                 "a photo from above tightly cropped around a purple red disc with a hole in the middle"]
   neg_prompts: ["a photo of a sandy rocky surface", 
-                "a photo of sand and rock surface with some debris", 
-                "a blurry photo with part of some stuff in it"]
+                "a photo of sand and rock surface with some debris"]
   verbosity: 2  # 1,2,3                        # level of output on cli during execution
 metadata:                                       # metadata to attach to the supplementary annotation_set
   version: 0.1                                  # ML model version
