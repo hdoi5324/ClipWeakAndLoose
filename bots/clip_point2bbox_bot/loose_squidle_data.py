@@ -64,11 +64,14 @@ class LooseSquidleData(SquidleData):
 
 
     def add_weak_loose_training_for_image_annotations(self, mediaobj, img, points, ann_bboxes, loose_crops, all_annotations, unknown_boxes=None):
-        # Get image, crop it and save it
+        # Get image, save original, crop it and save it
         image_filename = get_image_name(mediaobj.url)
+        orig_img_path = os.path.join(self.image_dir, image_filename)
+        img.save(orig_img_path)        
         #img = mediaobj.data()
         #img = Image.fromarray(img) if isinstance(img, np.ndarray) else img 
         point = points[0]
+
         for n, (loose_crop, anns) in enumerate(zip(loose_crops, ann_bboxes)):
             cropped_filename = f"{image_filename[:-4]}_{n}{image_filename[-4:]}"
             logger.debug(f"Mediaobj url: {mediaobj.url} cropping with loose crop {loose_crop}")
