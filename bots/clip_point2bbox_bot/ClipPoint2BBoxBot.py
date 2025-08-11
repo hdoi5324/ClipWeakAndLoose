@@ -31,6 +31,8 @@ class ClipPoint2BBox(Annotator):
                  prob_thresh: float,
                  model_access_token,
                  n_from_page=None,
+                 starting_page=None,
+                 append_to_file=None,
                  coco_dir="./outputs",
                  cache_dir="./outputs/squidle_cache",
                  **annotator_args):
@@ -49,6 +51,8 @@ class ClipPoint2BBox(Annotator):
 
         self.threshold = prob_thresh
         self.n_from_page = n_from_page
+        self.starting_page = 1 if starting_page is None else starting_page
+        self.append_to_file = append_to_file
         self.cache_dir = cache_dir
         self.coco_dir = coco_dir
         self.heatmap_cache = {}
@@ -76,13 +80,9 @@ class ClipPoint2BBox(Annotator):
         self.coco_factory.setup_directories(f"loose_{annotation_set['id']}")
         self.hm_dir = os.path.join(self.coco_dir, f"loose_{annotation_set['id']}")
 
-        # END CHANGE
-
-        counts = self.annotate_media_list(annotation_set, n_from_page=self.n_from_page)
-
-        ## CHANGE HERE
+        counts = self.annotate_media_list(annotation_set, n_from_page=self.n_from_page, page=self.starting_page)
         generate_coco_annotations(self.coco_factory, self.coco_factory.annotation_path,
-                                  self.coco_factory.coco_mapping_list)
+                                  self.coco_factory.coco_mapping_list, append_to_file=self.append_to_file)
         ## END CHANGE
 
         return counts

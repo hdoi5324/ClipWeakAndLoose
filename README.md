@@ -17,3 +17,8 @@ pip install -e .
 cd ..
 wget -P ./models/ https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt
 ```
+
+
+```
+git clone --recurse-submodules https://github.com/hdoi5324/AnnotationMapping
+```
