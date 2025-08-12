@@ -159,12 +159,14 @@ class ClipPointFactory():
             found_new_box = False
             for m_idx in range(len(masks)): 
                 mask = masks[m_idx]
-                new_box = polygon_to_bbox(mask_to_polygon(mask)[0])
-                if is_point_inside_box(points[k], new_box):
-                    top_bbox = new_box
-                    found_new_box = True
-                    top_score = scores[m_idx]
-                    break
+                mask_polygon = mask_to_polygon(mask)
+                if len(mask_polygon) > 0:
+                    new_box = polygon_to_bbox(mask_polygon[0])
+                    if is_point_inside_box(points[k], new_box):
+                        top_bbox = new_box
+                        found_new_box = True
+                        top_score = scores[m_idx]
+                        break
             if idx is None:
                 low_confidence_with_point.append(top_bbox)
             else:

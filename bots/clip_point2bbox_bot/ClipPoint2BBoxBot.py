@@ -81,8 +81,7 @@ class ClipPoint2BBox(Annotator):
         self.hm_dir = os.path.join(self.coco_dir, f"loose_{annotation_set['id']}")
 
         counts = self.annotate_media_list(annotation_set, n_from_page=self.n_from_page, page=self.starting_page)
-        generate_coco_annotations(self.coco_factory, self.coco_factory.annotation_path,
-                                  self.coco_factory.coco_mapping_list, append_to_file=self.append_to_file)
+
         ## END CHANGE
 
         return counts
@@ -111,12 +110,14 @@ class ClipPoint2BBox(Annotator):
         num_results = media_list.get('num_results') if n_from_page is None else n_from_page * media_list.get('total_pages')
 
         counts = dict(media=0, points=0, annotations=0, new_points=0, new_annotations=0)
-
+        logger = logging.getLogger("sqbot")
+        logger.info(f"Refresh squidle connection {self.sqapi.connect()}")
+        logger.info(f"Processing page {page} of {media_list.get('total_pages')}")
         media_objects = media_list.get('objects')
         n = len(media_objects) if n_from_page is None else min(n_from_page, len(media_objects))
         for m in media_objects[:n]:
             counts["media"] += 1
-            print(f"\nProcessing: media item {counts['media'] + (page - 1) * n} / {num_results}")
+            logger.info(f"\nProcessing: media item {counts['media'] + (page - 1) * n} / {num_results}")
             media_url = m.get('path_best')
             media_type = m.get("media_type", {}).get("name")
             mediaobj = SQMediaObject(media_url, media_type=media_type, media_id=m.get('id'))
@@ -177,6 +178,7 @@ class ClipPoint2BBox(Annotator):
         # continue until all images are processed
         generate_coco_annotations(self.coco_factory, self.coco_factory.annotation_path,
                                   self.coco_factory.coco_mapping_list)
+        self.coco_factory.split_dict[self.coco_factory.split] = []
         if media_list.get("page") < media_list.get("total_pages"):
             _counts = self.annotate_media_list(annotation_set_data, 
                                                page=page + 1, 
