@@ -29,7 +29,6 @@ class ClipPoint2BBox(Annotator):
                  pos_prompts: list,
                  neg_prompts: list,
                  prob_thresh: float,
-                 model_access_token,
                  n_from_page=None,
                  starting_page=None,
                  append_to_file=None,
@@ -46,8 +45,7 @@ class ClipPoint2BBox(Annotator):
         setup_logger(name="sqbot")
         self.clipper = ClipPointFactory(pos_class, 
                                         pos_prompts, 
-                                        neg_prompts, 
-                                        model_access_token=model_access_token)
+                                        neg_prompts)
 
         self.threshold = prob_thresh
         self.n_from_page = n_from_page
