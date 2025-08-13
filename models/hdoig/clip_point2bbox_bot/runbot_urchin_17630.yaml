@@ -1,0 +1,39 @@
+name: CLIP_Point2BBox
+description: Add bounding box to point annotations based on Clip classifier
+author: Heather Doig  # Information about the creator / author
+bot: bots.clip_point2bbox_bot.ClipPoint2BBoxBot.ClipPoint2BBox               # which bot class to use to run the model
+model_url: null                                 # this bot just randomly picks labels, so it doesn't actually have a model
+#model_file: model_final.pth                                # if this had a model, this is where it would live (for auto-download)
+label_map_file: clip_label_map_urchin.json   # the path to the label_map file (relative to this yaml file)
+bot_parameters:                                 # parameters passed directly to the bot class, in this case RandoBOT
+  prob_thresh: 0.7                             # probability threshold for submitted labels, only submitted if p > prob_thresh
+  non_supplementary: false                      # creating a supplementary set (with suggestions) instead of label directly
+  email_results: true                          # whether to email annotation_set owner upon completion
+  model_access_token: "hfxxx"
+#  n_from_page: 1 # Default is None to process all records from page
+  starting_page: 7
+  pos_class: 13029
+  coco_mapping: "Black Spiny Urchin"
+  pos_prompts: ["a photo of a single black spiny sea urchin",
+                "a photo in low light of a single black spiny sea urchin",
+                " a photo of a black spiky ball"]
+  neg_prompts: ["a photo of a sandy rocky surface", 
+                "a photo of sand and rock surface with some debris"]
+  verbosity: 2  # 1,2,3                        # level of output on cli during execution
+metadata:                                       # metadata to attach to the supplementary annotation_set
+  version: 0.1                                  # ML model version
+  architecture: CLIP                            # ML bot architecture
+properties:                                     # information about what this model/bot does
+  create_points: true                           # create new points (i.e detector)
+  create_bboxes: true                           # creates bounding boxes
+  create_polygons: false                        # creates polygons
+  update_annotations: false                      # updates annotation labels
+  active_learning: false                        # implements active learning
+  is_full_bio_score: false                      # scoring resolution, using the full label scheme, or targeted
+  is_real_science: false                        # is intended for real science, or just experimental
+annotation_set_parameters:
+#  user_group_id: 357
+  annotation_set_id: 17630
+#  affiliation_group_id: "?"
+#  after_date: "2023-10-05"
+#  media_count_max: "200"

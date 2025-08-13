@@ -1,0 +1,6 @@
+[submodule "AnnotationMapping"]
+	path = AnnotationMapping
+	url = https://github.com/hdoi5324/AnnotationMapping
+[submodule "sam2"]
+	path = sam2
+	url = https://github.com/facebookresearch/sam2.git
