@@ -49,10 +49,15 @@ MODEL_ID = "openai/clip-vit-base-patch32"
 
 
 class ClipPointFactory():
-    def __init__(self, pos_class: int, pos_prompts: list, neg_prompts: list, 
-                 model_access_token=ACCESS_TOKEN, model_id=MODEL_ID):
+    def __init__(self, pos_class: int, pos_prompts: list, neg_prompts: list, model_id=MODEL_ID):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.sam2_predictor = self.get_sam2_predictor(self.device)
+        model_access_token = os.getenv('HF_TOKEN')
+        if model_access_token:
+            print("Hugging Face token retrieved successfully.")
+        else:
+            print("Hugging Face token not found. Make sure the environment variable is set.")
+
         self.model, self.processor = self.get_clip_model(model_access_token, model_id, device=self.device)
     
         self.pos_class = pos_class

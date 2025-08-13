@@ -22,3 +22,17 @@ wget -P ./models/ https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.
 ```
 git clone --recurse-submodules https://github.com/hdoi5324/AnnotationMapping
 ```
+
+
+<details closed>
+<summary><b>3. (Optional) Install submodules
+
+Within the main directory, run
+
+```
+git submodule update --init --recursive
+```
+
+to clone the relevant submodule for AnnotationMapping for creating the coco file.
+
+</details>
