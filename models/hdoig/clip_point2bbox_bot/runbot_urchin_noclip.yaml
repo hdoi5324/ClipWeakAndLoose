@@ -13,9 +13,7 @@ bot_parameters:                                 # parameters passed directly to 
 #  starting_page: 7
   pos_class: 13029
   coco_mapping: "Black Spiny Urchin"
-#  pos_prompts: ["a photo of a single black spiny sea urchin",
-#                "a photo in low light of a single black spiny sea urchin",
-#                " a photo of a black spiky ball"]
+  pos_prompts: []
   neg_prompts: ["a photo of a sandy rocky surface", 
                 "a photo of sand and rock surface with some debris"]
   verbosity: 2  # 1,2,3                        # level of output on cli during execution
