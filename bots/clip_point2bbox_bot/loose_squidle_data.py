@@ -12,7 +12,6 @@ from AnnotationMapping.source.coco_mapping.utils_squidle import get_image_name
 logger = logging.getLogger("sqbot")
 
 
-
 class LooseSquidleData(SquidleData):    
     def __init__(self, squidle_class_id, coco_mapping, output_dir, split='train'):
         super(SourceData, self).__init__()
@@ -24,7 +23,6 @@ class LooseSquidleData(SquidleData):
         self.split = split
         self.split_dict = {split: []} # List of keys which are the path to images
 
-    
     def setup_directories(self, folder_name):
         coco_dir = os.path.join(self.output_dir, folder_name)
         os.makedirs(coco_dir, exist_ok=True)
@@ -33,8 +31,6 @@ class LooseSquidleData(SquidleData):
         self.annotation_path = os.path.join(coco_dir, "annotations")
         os.makedirs(self.annotation_path, exist_ok=True)
 
-            
-            
     def add_weak_loose_training(self, mediaobj, point, ann_bbox, ann_polygon, loose_crop, other_boxes):
         # Get image, crop it and save it
         if loose_crop is not None:
@@ -61,7 +57,6 @@ class LooseSquidleData(SquidleData):
                           'polygon': ann_polygon, 
                           'source': 'clip_bot'}
             self.media_dict[cropped_path] = img_data, [annotation]
-
 
     def add_weak_loose_training_for_image_annotations(self, mediaobj, img, points, ann_bboxes, loose_crops, all_annotations, unknown_boxes=None):
         # Get image, save original, crop it and save it
@@ -127,7 +122,6 @@ class LooseSquidleData(SquidleData):
         img_path = self.split_dict[split][i]
         img_data, image_annotations = self.media_dict[img_path]
         return img_data, image_annotations, img_path
-
 
 def add_white_noise_to_boxes(image, boxes):
     img_array = np.array(image)
