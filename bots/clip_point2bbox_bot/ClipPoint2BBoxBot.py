@@ -93,7 +93,7 @@ class ClipPoint2BBox(Annotator):
 
     # todo: option on what to do with uncertain points - nothing, create bounding box or blank out.
     # todo: option on what image to save - None, hm, hm_bb
-    def annotate_media_list(self, annotation_set_data, page=1, results_per_page=200, n_from_page=None):
+    def annotate_media_list(self, annotation_set_data, page=1, results_per_page=100, n_from_page=None):
         """
         Processes media items by creating a heatmap using CLIP, identifying high and low confidence boxes
         around points and adds 'dummy' boxes for points in low confidence regions, refine bbox with SAM,
@@ -121,7 +121,7 @@ class ClipPoint2BBox(Annotator):
         n = len(media_objects) if n_from_page is None else min(n_from_page, len(media_objects))
         for m in media_objects[:n]:
             counts["media"] += 1
-            logger.info(f"\nProcessing: media item {counts['media'] + (page - 1) * n} / {num_results}")
+            logger.info(f"\nProcessing: media item {counts['media'] + (page - 1) * results_per_page} / {num_results}")
             media_url = m.get('path_best')
             media_type = m.get("media_type", {}).get("name")
             mediaobj = SQMediaObject(media_url, media_type=media_type, media_id=m.get('id'))
