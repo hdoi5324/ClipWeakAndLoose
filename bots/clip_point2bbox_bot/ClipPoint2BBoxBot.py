@@ -29,6 +29,7 @@ class ClipPoint2BBox(Annotator):
                  pos_prompts: list,
                  neg_prompts: list,
                  prob_thresh: float,
+                 use_sam=True,
                  n_from_page=None,
                  starting_page=None,
                  coco_dir="./outputs",
@@ -52,6 +53,7 @@ class ClipPoint2BBox(Annotator):
         self.cache_dir = cache_dir
         self.coco_dir = coco_dir
         self.heatmap_cache = {}
+        self.use_sam = True if use_sam is None else use_sam
         os.makedirs(self.cache_dir, exist_ok=True)
 
         self.cropped_data = []
@@ -61,6 +63,8 @@ class ClipPoint2BBox(Annotator):
             split = "train_noclip"
         else:
             split = "train"
+        if not self.use_sam:
+            split += "_nosam"
         self.coco_factory = LooseSquidleData(squidle_class_id=pos_class,
                                              coco_mapping=coco_mapping,
                                              output_dir=coco_dir,
@@ -81,9 +85,15 @@ class ClipPoint2BBox(Annotator):
         annotation_set = original_annotation_set
         # CHANGE HERE
         
-        folder = f"loose_{'noclip_' if self.no_clip else ''}{annotation_set['id']}"
+        folder = "loose"
+        if self.no_clip:
+            folder += "_noclip"
+        if not self.use_sam:
+            folder += "_nosam"
+        folder = f"{folder}_{annotation_set['id']}"
         self.coco_factory.setup_directories(folder)
-        self.hm_dir = os.path.join(self.coco_dir, folder)
+        self.hm_dir = os.path.join(os.path.join(self.coco_dir, folder), "artifacts")
+        os.makedirs(self.hm_dir, exist_ok=True)
 
         counts = self.annotate_media_list(annotation_set, n_from_page=self.n_from_page, page=self.starting_page)
 
@@ -138,7 +148,11 @@ class ClipPoint2BBox(Annotator):
                 img = self.get_img(mediaobj, cache_dir=self.cache_dir)             
 
                 if mediaobj.url not in self.heatmap_cache:
-                    heatmap = self.clipper.generate_heatmap_from_anchors(img)
+                    heatmap = self.clipper.generate_heatmap_from_anchors(img,
+                        image_dir=self.hm_dir,
+                        save_patches=False,                                    
+                        #suffix=f"{self.get_image_name(mediaobj.url)[:-4]}"
+                                                                         )
                     self.heatmap_cache[mediaobj.url] = heatmap
                 else:
                     heatmap = self.heatmap_cache[mediaobj.url]
@@ -160,6 +174,7 @@ class ClipPoint2BBox(Annotator):
                     heatmap, xy_points,
                     threshold=self.threshold,
                     dummy_size=32,
+                    use_sam=self.use_sam,
                     img=img,
                     image_dir=self.hm_dir,
                     suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
