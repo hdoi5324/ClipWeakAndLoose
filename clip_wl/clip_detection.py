@@ -4,7 +4,7 @@ from glob import glob
 import logging
 import clip
 import torch
-from PIL import Image
+from PIL import Image, ImageDraw
 from typing import List, Dict
 import pandas as pd
 from tqdm import tqdm
@@ -17,7 +17,6 @@ from torchvision.utils import save_image
 import numpy as np
 from tqdm.auto import tqdm
 import matplotlib.patches as patches
-from PIL import Image
 import matplotlib.pyplot as plt
 from torchvision import transforms
 from scipy.ndimage import label, find_objects
@@ -32,6 +31,8 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 's
 
 from sam2.build_sam import build_sam2
 from sam2.sam2_image_predictor import SAM2ImagePredictor
+from segment_anything import SamPredictor, sam_model_registry
+
 import clip
 #import open_clip
 import torch
@@ -42,7 +43,7 @@ MODEL_ID = "openai/clip-vit-base-patch32"
 class ClipPointFactory():
     def __init__(self, pos_class: int, pos_prompts: list, neg_prompts: list, model_id=MODEL_ID):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.sam2_predictor = self.get_sam2_predictor(self.device)
+        self.sam_predictor = self.get_sam_predictorV1(self.device)
         model_access_token = os.getenv('HF_TOKEN')
         if model_access_token:
             print("Hugging Face token retrieved successfully.")
@@ -61,12 +62,19 @@ class ClipPointFactory():
         model.to(device)
         return model, processor
 
-    def get_sam2_predictor(self, device="cuda"):
+    def get_sam_predictorV2(self, device="cuda"):
         sam2_checkpoint = "./models/sam2.1_hiera_large.pt"
         model_cfg = "configs/sam2.1/sam2.1_hiera_l.yaml"
         sam2_model = build_sam2(model_cfg, sam2_checkpoint, device=device)
         return SAM2ImagePredictor(sam2_model)
-
+    
+    def get_sam_predictorV1(self, device="cuda"):
+        MODEL_TYPE = "vit_h"
+        CHECKPOINT_PATH = "models/sam_vit_h_4b8939.pth"
+        self.model = sam_model_registry[MODEL_TYPE](checkpoint=CHECKPOINT_PATH)
+        self.model.to(device=device)
+        return SamPredictor(self.model)
+        
     def generate_heatmap_from_anchors(self, img: np.ndarray, sizes=[64,128], strides=[32, 64], aspects=[1.0], suffix="", image_dir="./outputs", save_patches=False):
         """
         Creates a heatmap of probability of species of interest being present for the given image (img).
@@ -165,7 +173,8 @@ class ClipPointFactory():
         """
         logger = logging.getLogger(name="sqbot")
         if use_sam:
-            self.sam2_predictor.set_image(np.array(img))
+            self.sam_predictor.set_image(np.array(img))
+            polygons_kept = []
         bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=threshold)
         img_w, img_h = heatmap.shape[:2]
         point_box_indexes = [None] * len(points)
@@ -188,14 +197,14 @@ class ClipPointFactory():
                 input_box = dummy_box
             else:
                 input_box = bboxes[point_box_indexes[k]]
-            input_points = [points[k]]
+            input_points = np.array([points[k]])
             input_label = np.array([1])
             top_bbox = input_box
             if use_sam:
-                masks, scores, logits = self.sam2_predictor.predict(
+                masks, scores, logits = self.sam_predictor.predict(
                     point_coords=input_points,
                     point_labels=input_label,
-                    box=input_box,
+                    box=np.array([int(i) for i in input_box]),
                     multimask_output=True,
                 )
                 top_score = 0.0
@@ -206,6 +215,7 @@ class ClipPointFactory():
                     if len(mask_polygon) > 0:
                         new_box = polygon_to_bbox(mask_polygon[0])
                         if is_point_inside_box(points[k], new_box):
+                            polygons_kept.append(mask_polygon[0])
                             top_bbox = new_box
                             found_new_box = True
                             top_score = scores[m_idx]
@@ -240,6 +250,9 @@ class ClipPointFactory():
                     ax[1].add_patch(rect) 
             plt.title(f"Threshold {threshold:.2f}")
             plt.savefig(img_filename)
+            if use_sam:
+                draw_polygons_on_image(np.array(img), polygons_kept, os.path.join(image_dir, f"sam_{suffix}.jpg"))
+
         return high_confidence_with_point, high_confidence_no_point, low_confidence_points, low_confidence_with_point
 
     def get_annotations_and_crops_from(self, heatmap, box_annotations, unknown_boxes):
@@ -413,3 +426,32 @@ def remove_small_boxes(boxes, min_size=16):
     ws = [b[2]-b[0] for b in boxes]
     hs = [b[3]-b[1] for b in boxes]
     return [b for i, b in enumerate(boxes) if ws[i] >= min_size and hs[i] >= min_size]
+
+
+
+
+def draw_polygons_on_image(np_img, polygons, output_path="output_with_polygon.png"):
+    """
+    Draws a polygon on a numpy image array and saves the result.
+
+    Args:
+        np_img (np.ndarray): The input image as a numpy array (H, W, 3) or (H, W).
+        polygon (list): List of (x, y) tuples representing the polygon vertices.
+        output_path (str): Path to save the output image.
+    """
+    # Ensure the image is in RGB mode
+    if np_img.ndim == 2:  # grayscale
+        pil_img = Image.fromarray(np_img).convert("RGB")
+    elif np_img.shape[2] == 4:  # RGBA
+        pil_img = Image.fromarray(np_img[:, :, :3])
+    else:
+        pil_img = Image.fromarray(np_img)
+
+    draw = ImageDraw.Draw(pil_img)
+    # Draw the polygon in red (255, 0, 0)
+    for poly in polygons:
+        poly = [(int(p[0]), int(p[1])) for p in poly]
+        draw.polygon(poly, outline=(255, 0, 0), width=3)
+
+    pil_img.save(output_path)
+    print(f"Polygon drawn and image saved to {output_path}")

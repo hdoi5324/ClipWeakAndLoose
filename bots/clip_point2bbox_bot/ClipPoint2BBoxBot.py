@@ -4,6 +4,9 @@ import numpy as np
 
 from PIL import Image
 import cv2
+    
+import time
+from urllib3.exceptions import MaxRetryError
 
 from sqapi.annotate import Annotator
 from sqapi.helpers import cli_init, create_parser
@@ -34,6 +37,7 @@ class ClipPoint2BBox(Annotator):
                  starting_page=None,
                  coco_dir="./outputs",
                  cache_dir="./outputs/squidle_cache",
+                 dummy_size=32,
                  **annotator_args):
         """
         RandoBOT automated annotator
@@ -54,6 +58,7 @@ class ClipPoint2BBox(Annotator):
         self.coco_dir = coco_dir
         self.heatmap_cache = {}
         self.use_sam = True if use_sam is None else use_sam
+        self.dummy_size = dummy_size
         os.makedirs(self.cache_dir, exist_ok=True)
 
         self.cropped_data = []
@@ -101,6 +106,21 @@ class ClipPoint2BBox(Annotator):
 
         return counts
 
+    def get_media_annotations_with_retry(self, media_id, base_annotation_set_id, retries=3, delay=5):
+        for attempt in range(retries):
+            try:
+                media_annotations = self.sqapi.get(
+                    f"/api/media/{media_id}/annotations/{base_annotation_set_id}").execute().json()
+                return media_annotations
+            except MaxRetryError as e:
+                print(f"Attempt {attempt + 1} failed due to MaxRetryError: {e}")
+                if attempt < retries - 1:
+                    print(f"Retrying in {delay} seconds...")
+                    time.sleep(delay)
+                else:
+                    print("All retries failed.")
+                    raise
+
     # todo: option on what to do with uncertain points - nothing, create bounding box or blank out.
     # todo: option on what image to save - None, hm, hm_bb
     def annotate_media_list(self, annotation_set_data, page=1, results_per_page=100, n_from_page=None):
@@ -138,8 +158,9 @@ class ClipPoint2BBox(Annotator):
 
             # get media annotations. If this frame has not been observed, it will generat the annotations through the request
             base_annotation_set_id = annotation_set_data.get("parent_id") or annotation_set_data.get("id")
-            media_annotations = self.sqapi.get(
-                f"/api/media/{m.get('id')}/annotations/{base_annotation_set_id}").execute().json()
+            #media_annotations = self.sqapi.get(
+            #    f"/api/media/{m.get('id')}/annotations/{base_annotation_set_id}").execute().json()
+            media_annotations = self.get_media_annotations_with_retry(m.get('id'), base_annotation_set_id)
             points = media_annotations.get('annotations')
             counts["points"] += len(points)
 
@@ -173,7 +194,7 @@ class ClipPoint2BBox(Annotator):
                 high_with_point, high_no_point, low_confidence_points, low_with_point = self.clipper.get_boxes_from_heatmap(
                     heatmap, xy_points,
                     threshold=self.threshold,
-                    dummy_size=32,
+                    dummy_size=self.dummy_size,
                     use_sam=self.use_sam,
                     img=img,
                     image_dir=self.hm_dir,

@@ -17,6 +17,7 @@ class LooseSquidleData(SquidleData):
         super(SourceData, self).__init__()
         self.sq_id_to_cat_id = {cat: i + 1 for i, cat in enumerate([squidle_class_id])}
         self.coco_mapping_list = [coco_mapping]
+        self.buffer=0
         
         self.output_dir = output_dir
         self.media_dict = OrderedDict()
