@@ -170,6 +170,7 @@ class ClipPoint2BBox(Annotator):
 
                 if mediaobj.url not in self.heatmap_cache:
                     heatmap = self.clipper.generate_heatmap_from_anchors(img,
+                        sizes=[64, 128], strides=[32, 64]
                         image_dir=self.hm_dir,
                         save_patches=False,                                    
                         #suffix=f"{self.get_image_name(mediaobj.url)[:-4]}"
