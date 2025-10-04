@@ -10,7 +10,7 @@ bot_parameters:                                 # parameters passed directly to 
   non_supplementary: false                      # creating a supplementary set (with suggestions) instead of label directly
   email_results: true                          # whether to email annotation_set owner upon completion
 #  n_from_page: 1 # Default is None to process all records from page
-  starting_page: 12
+  starting_page: 13
   pos_class: 13029
   coco_mapping: "Black Spiny Urchin"
   use_sam: False

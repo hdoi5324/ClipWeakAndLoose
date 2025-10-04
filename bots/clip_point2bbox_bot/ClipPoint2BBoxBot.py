@@ -123,7 +123,7 @@ class ClipPoint2BBox(Annotator):
 
     # todo: option on what to do with uncertain points - nothing, create bounding box or blank out.
     # todo: option on what image to save - None, hm, hm_bb
-    def annotate_media_list(self, annotation_set_data, page=1, results_per_page=100, n_from_page=None):
+    def annotate_media_list(self, annotation_set_data, page=1, results_per_page=50, n_from_page=None):
         """
         Processes media items by creating a heatmap using CLIP, identifying high and low confidence boxes
         around points and adds 'dummy' boxes for points in low confidence regions, refine bbox with SAM,
@@ -168,16 +168,16 @@ class ClipPoint2BBox(Annotator):
                 # Get heatmap
                 img = self.get_img(mediaobj, cache_dir=self.cache_dir)             
 
-                if mediaobj.url not in self.heatmap_cache:
-                    heatmap = self.clipper.generate_heatmap_from_anchors(img,
-                        sizes=[64, 128], strides=[32, 64],
-                        image_dir=self.hm_dir,
-                        save_patches=False,                                    
-                        #suffix=f"{self.get_image_name(mediaobj.url)[:-4]}"
-                                                                         )
-                    self.heatmap_cache[mediaobj.url] = heatmap
-                else:
-                    heatmap = self.heatmap_cache[mediaobj.url]
+                #if mediaobj.url not in self.heatmap_cache:
+                heatmap = self.clipper.generate_heatmap_from_anchors(img,
+                    sizes=[128], strides=[64],
+                    image_dir=self.hm_dir,
+                    save_patches=False,                                    
+                    #suffix=f"{self.get_image_name(mediaobj.url)[:-4]}"
+                                                                     )
+#                    self.heatmap_cache[mediaobj.url] = heatmap
+#                else:
+#                    heatmap = self.heatmap_cache[mediaobj.url]
                 img_w, img_h = heatmap.shape[:2]
     
                 # todo: if hm option save image and hm. if no coco file=> break

@@ -5,6 +5,7 @@ from PIL import Image, ImageDraw
 
 from tqdm import tqdm
 import cv2
+import gc
 
 from torchvision.utils import save_image
 import numpy as np
@@ -34,13 +35,14 @@ class ClipPointFactory():
     def __init__(self, pos_class: int, pos_prompts: list, neg_prompts: list, model_id=MODEL_ID):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.sam_predictor = self.get_sam_predictorV1(self.device)
-        model_access_token = os.getenv('HF_TOKEN')
-        if model_access_token:
+        self.model_access_token = os.getenv('HF_TOKEN')
+        if self.model_access_token:
             print("Hugging Face token retrieved successfully.")
         else:
             print("Hugging Face token not found. Make sure the environment variable is set.")
-
-        self.model, self.processor = self.get_clip_model(model_access_token, model_id, device=self.device)
+        self.model_id = model_id
+        self.model, self.processor = self.get_clip_model(self.model_access_token, self.model_id, device=self.device)
+        self._clip_model_call_count = 0
 
         self.pos_class = pos_class
         self.neg_prompts = neg_prompts
@@ -105,15 +107,7 @@ class ClipPointFactory():
                         batch_images.append(img[:, b[1]:b[3], b[0]:b[2]])
                         batch_boxes.append(b)
 
-                with torch.no_grad():
-                    inputs = self.processor(
-                        images=batch_images,  # image trasmitted to the model
-                        return_tensors="pt",  # return pytorch tensor
-                        text=classes,  # text trasmitted to the model
-                        padding=True,
-                        do_rescale=False
-                    ).to(self.device)  # move to device if possible
-                    score = self.model(**inputs).logits_per_image  # .item()
+                score = self.logits_per_image_from_model(batch_images, classes)
                 # Save batch images - tensors convert to 
                 if save_patches and len(suffix) > 0:
                     for k in range(len(batch_images)):
@@ -128,6 +122,7 @@ class ClipPointFactory():
 
                 prob = torch.vstack([torch.mean(score[:, :len(self.pos_prompts)], dim=1),
                                      torch.mean(score[:, len(self.pos_prompts):], dim=1)]).softmax(dim=0)
+                del score
                 batch_scores = prob[0]
 
                 for i, b in enumerate(batch_boxes):
@@ -146,8 +141,27 @@ class ClipPointFactory():
                 # _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
                 fig.savefig(os.path.join(image_dir, f"heatmap_from_anchors_{suffix}.jpg"))
                 np.save(os.path.join(image_dir, f"heatmap_{suffix}.npy"), heatmap.numpy())
-
+                plt.close(fig)
+                
+            gc.collect()
             return heatmap.numpy()
+
+    def logits_per_image_from_model(self, batch_images, classes):
+        if self._clip_model_call_count > 500:
+            self.model, self.processor = self.get_clip_model(self.model_access_token, self.model_id, device=self.device)
+            self._clip_model_call_count = 0
+        with torch.no_grad():
+            inputs = self.processor(
+                images=batch_images,  # image trasmitted to the model
+                return_tensors="pt",  # return pytorch tensor
+                text=classes,  # text trasmitted to the model
+                padding=True,
+                do_rescale=False
+            ).to(self.device)  # move to device if possible
+            score = self.model(**inputs).logits_per_image  # .item()
+            del inputs
+            self._clip_model_call_count += 1
+        return score
 
     def get_boxes_from_heatmap(self, heatmap, points, threshold, dummy_size=16, use_sam=True, img=None, suffix="",
                                image_dir="./outputs"):
@@ -197,12 +211,13 @@ class ClipPointFactory():
             input_label = np.array([1])
             top_bbox = input_box
             if use_sam:
-                masks, scores, logits = self.sam_predictor.predict(
-                    point_coords=input_points,
-                    point_labels=input_label,
-                    box=np.array([int(i) for i in input_box]),
-                    multimask_output=True,
-                )
+                with torch.no_grad():
+                    masks, scores, logits = self.sam_predictor.predict(
+                        point_coords=input_points,
+                        point_labels=input_label,
+                        box=np.array([int(i) for i in input_box]),
+                        multimask_output=True,
+                    )
                 top_score = 0.0
                 found_new_box = False
                 for m_idx in range(len(masks)):
@@ -218,6 +233,7 @@ class ClipPointFactory():
                             break
                 logger.info(
                     f"Applying SAM: found_new_box {found_new_box} mask_index {m_idx if found_new_box else 'n/a'} top_score {top_score:.2f}, old_box {input_box}, new_box {top_bbox}")
+                del masks, scores, logits
             if idx is None:
                 low_confidence_with_point.append(top_bbox)
             else:
@@ -239,7 +255,7 @@ class ClipPointFactory():
                 ax[0].imshow(img, aspect='auto')
                 for x, y in points:
                     ax[0].scatter([x], [y], color='w', s=20)
-            im1 = ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
+            _ = ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
             # _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
             for x, y in points:
                 ax[1].scatter([x], [y], color='w', s=20)
@@ -251,6 +267,7 @@ class ClipPointFactory():
                     ax[1].add_patch(rect)
             plt.title(f"Threshold {threshold:.2f}")
             plt.savefig(img_filename)
+            plt.close(fig)
             if use_sam:
                 draw_polygons_on_image(np.array(img), polygons_kept, os.path.join(image_dir, f"sam_{suffix}.jpg"))
 
