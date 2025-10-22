@@ -38,6 +38,8 @@ class ClipPoint2BBox(Annotator):
                  coco_dir="./outputs",
                  cache_dir="./outputs/squidle_cache",
                  dummy_size=32,
+                 anchor_sizes=[64, 128],
+                 strides=[32, 64],
                  **annotator_args):
         """
         RandoBOT automated annotator
@@ -59,6 +61,8 @@ class ClipPoint2BBox(Annotator):
         self.heatmap_cache = {}
         self.use_sam = True if use_sam is None else use_sam
         self.dummy_size = dummy_size
+        self.anchor_sizes = anchor_sizes
+        self.strides = strides
         os.makedirs(self.cache_dir, exist_ok=True)
 
         self.cropped_data = []
@@ -156,7 +160,6 @@ class ClipPoint2BBox(Annotator):
             media_type = m.get("media_type", {}).get("name")
             mediaobj = SQMediaObject(media_url, media_type=media_type, media_id=m.get('id'))
 
-            # get media annotations. If this frame has not been observed, it will generat the annotations through the request
             base_annotation_set_id = annotation_set_data.get("parent_id") or annotation_set_data.get("id")
             #media_annotations = self.sqapi.get(
             #    f"/api/media/{m.get('id')}/annotations/{base_annotation_set_id}").execute().json()
@@ -170,15 +173,12 @@ class ClipPoint2BBox(Annotator):
 
                 #if mediaobj.url not in self.heatmap_cache:
                 heatmap = self.clipper.generate_heatmap_from_anchors(img,
-                    sizes=[64, 128], strides=[32, 64], # urchins, red cup
+                    sizes=self.anchor_sizes, strides=self.strides, # urchins, red cup
                     #sizes=[128], strides=[64], # ob
                     image_dir=self.hm_dir,
                     save_patches=False,                                    
                     #suffix=f"{self.get_image_name(mediaobj.url)[:-4]}"
                                                                      )
-#                    self.heatmap_cache[mediaobj.url] = heatmap
-#                else:
-#                    heatmap = self.heatmap_cache[mediaobj.url]
                 img_w, img_h = heatmap.shape[:2]
     
                 # todo: if hm option save image and hm. if no coco file=> break

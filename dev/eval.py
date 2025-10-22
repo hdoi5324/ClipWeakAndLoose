@@ -78,7 +78,7 @@ dt_file = f'{dt_dir}/loose_{asi}/annotations/instances_train_og_only.json'
 
 
 #for d in [gt_file, dt_file, dt_file_nosam, dt_file_noclip, dt_file_noclip_no_sam]:  #dt_file_noclip_no_sam, dt_file_noclip, dt_file_nosam, 
-for d in [gt_file, dt_file]: #dt_file_noclip_no_sam, dt_file_noclip, dt_file_nosam, 
+for d in [gt_file, dt_file, dt_file_noclip_no_sam, dt_file_noclip, dt_file_nosam, ]:
 
     print(f"Evaluating {d}")
     evaluate_coco_file(d, gt_file)
