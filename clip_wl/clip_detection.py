@@ -26,7 +26,8 @@ from sam2.sam2_image_predictor import SAM2ImagePredictor
 from segment_anything import SamPredictor, sam_model_registry
 
 import torch
-import requests
+
+from memory_profiler import profile
 
 MODEL_ID = "openai/clip-vit-base-patch32"
 
@@ -134,14 +135,17 @@ class ClipPointFactory():
 
             if len(suffix) > 0:
                 image = np.moveaxis(img.data.cpu().numpy(), 0, -1)
-                plt.figure()
                 fig, ax = plt.subplots(1, 2, figsize=(15, 5))
                 ax[0].imshow(image, aspect='auto')
                 # im1 = ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
                 # _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
                 fig.savefig(os.path.join(image_dir, f"heatmap_from_anchors_{suffix}.jpg"))
-                np.save(os.path.join(image_dir, f"heatmap_{suffix}.npy"), heatmap.numpy())
+                #np.save(os.path.join(image_dir, f"heatmap_{suffix}.npy"), heatmap.numpy())
                 plt.close(fig)
+                plt.close()
+                ax[0].clear()
+                ax[1].clear()
+                gc.collect()
                 
             gc.collect()
             return heatmap.numpy()
@@ -162,7 +166,7 @@ class ClipPointFactory():
             del inputs
             self._clip_model_call_count += 1
         return score
-
+    
     def get_boxes_from_heatmap(self, heatmap, points, threshold, dummy_size=16, use_sam=True, img=None, suffix="",
                                image_dir="./outputs"):
         """
@@ -182,6 +186,7 @@ class ClipPointFactory():
         """
         logger = logging.getLogger(name="sqbot")
         if use_sam:
+            box_prompts = []
             self.sam_predictor.set_image(np.array(img))
             polygons_kept = []
         bboxes = self.get_bboxes_from_heatmap(heatmap, threshold=threshold)
@@ -211,6 +216,7 @@ class ClipPointFactory():
             input_label = np.array([1])
             top_bbox = input_box
             if use_sam:
+                box_prompts.append(input_box)
                 with torch.no_grad():
                     masks, scores, logits = self.sam_predictor.predict(
                         point_coords=input_points,
@@ -249,13 +255,12 @@ class ClipPointFactory():
         # Save image with boxes
         if len(suffix) > 0:
             img_filename = os.path.join(image_dir, f"heatmap_with_boxes_{suffix}.jpg")
-            plt.figure()
             fig, ax = plt.subplots(1, 2, figsize=(15, 5))
             if img is not None:
                 ax[0].imshow(img, aspect='auto')
                 for x, y in points:
                     ax[0].scatter([x], [y], color='w', s=20)
-            _ = ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
+            ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
             # _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
             for x, y in points:
                 ax[1].scatter([x], [y], color='w', s=20)
@@ -267,9 +272,16 @@ class ClipPointFactory():
                     ax[1].add_patch(rect)
             plt.title(f"Threshold {threshold:.2f}")
             plt.savefig(img_filename)
+            ax[0].clear()
+            ax[1].clear()
             plt.close(fig)
+            plt.close()
+            gc.collect()
             if use_sam:
-                draw_polygons_on_image(np.array(img), polygons_kept, os.path.join(image_dir, f"sam_{suffix}.jpg"))
+                draw_polygons_on_image(np.array(img), polygons_kept, 
+                                       point_prompts=points, 
+                                       box_prompts=box_prompts,
+                                       output_path=os.path.join(image_dir, f"sam_{suffix}.jpg"))
 
         return high_confidence_with_point, high_confidence_no_point, low_confidence_points, low_confidence_with_point
 
@@ -479,7 +491,7 @@ def remove_small_boxes(boxes, min_size=16):
     return [b for i, b in enumerate(boxes) if ws[i] >= min_size and hs[i] >= min_size]
 
 
-def draw_polygons_on_image(np_img, polygons, output_path="output_with_polygon.png"):
+def draw_polygons_on_image(np_img, polygons, box_prompts=[], point_prompts=[], output_path="output_with_polygon.png"):
     """
     Draws a polygon on a numpy image array and saves the result.
 
@@ -498,9 +510,20 @@ def draw_polygons_on_image(np_img, polygons, output_path="output_with_polygon.pn
 
     draw = ImageDraw.Draw(pil_img)
     # Draw the polygon in red (255, 0, 0)
+    
+    for x, y in point_prompts:
+        radius = 2
+        draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill="white")
+        
+    
+    for x0, y0, x1, y1 in box_prompts:
+        draw.rectangle([x0, y0, x1, y1], outline="white", width=2)
+
+
     for poly in polygons:
         poly = [(int(p[0]), int(p[1])) for p in poly]
         draw.polygon(poly, outline=(255, 0, 0), width=3)
 
     pil_img.save(output_path)
     print(f"Polygon drawn and image saved to {output_path}")
+    del pil_img
