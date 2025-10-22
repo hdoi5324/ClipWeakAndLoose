@@ -1,6 +1,6 @@
 #!/bin/bash
 
-api_token="55b8a63bdd5ab8244fc03fb201745a3a8f708f692bda5ed6075588e7"
+api_token=""
 echo ${api_token}
 #python runbot.py models/hdoig/clip_point2bbox_bot/runbot_urchin_17631.yaml --api_key ${api_token} --host "https://squidle.org" > stdout17631.txt 2> stderr17631.txt
 #python runbot.py models/hdoig/clip_point2bbox_bot/runbot_urchin_17630.yaml --api_key ${api_token} --host "https://squidle.org" > stdout17630.txt 2> stderr17630.txt
