@@ -4,6 +4,9 @@ import numpy as np
 
 from PIL import Image
 import cv2
+    
+import time
+from urllib3.exceptions import MaxRetryError
 
 from sqapi.annotate import Annotator
 from sqapi.helpers import cli_init, create_parser
@@ -29,11 +32,12 @@ class ClipPoint2BBox(Annotator):
                  pos_prompts: list,
                  neg_prompts: list,
                  prob_thresh: float,
+                 use_sam=True,
                  n_from_page=None,
                  starting_page=None,
-                 append_to_file=None,
                  coco_dir="./outputs",
                  cache_dir="./outputs/squidle_cache",
+                 dummy_size=32,
                  **annotator_args):
         """
         RandoBOT automated annotator
@@ -50,33 +54,51 @@ class ClipPoint2BBox(Annotator):
         self.threshold = prob_thresh
         self.n_from_page = n_from_page
         self.starting_page = 1 if starting_page is None else starting_page
-        self.append_to_file = append_to_file
         self.cache_dir = cache_dir
         self.coco_dir = coco_dir
         self.heatmap_cache = {}
+        self.use_sam = True if use_sam is None else use_sam
+        self.dummy_size = dummy_size
         os.makedirs(self.cache_dir, exist_ok=True)
 
         self.cropped_data = []
         os.makedirs(self.coco_dir, exist_ok=True)
+        self.no_clip = pos_prompts is None or len(pos_prompts) == 0
+        if self.no_clip:
+            split = "train_noclip"
+        else:
+            split = "train"
+        if not self.use_sam:
+            split += "_nosam"
         self.coco_factory = LooseSquidleData(squidle_class_id=pos_class,
                                              coco_mapping=coco_mapping,
-                                             output_dir=coco_dir)
+                                             output_dir=coco_dir,
+                                             split=split)
 
     def process_annotation_set(self, original_annotation_set):
         """
-
+        Process the annotation set by iterating through the media items in
+        the media collection associated with the annotation set.
         :param original_annotation_set:
-        :return:
+        :return: counts - dictionary
         """
         self.code2label = self.get_label_mappings(original_annotation_set)
-        # if self.non_supplementary: #todo: Removed as stopped creating squidle annotation set.
+        # if self.non_supplementary: ### Removed from original code as we don't need to save anything to squidle
         #    annotation_set = original_annotation_set
         # else:
         #    annotation_set = self.create_supplemental_annotation_set(parent_data=original_annotation_set)
         annotation_set = original_annotation_set
         # CHANGE HERE
-        self.coco_factory.setup_directories(f"loose_{annotation_set['id']}")
-        self.hm_dir = os.path.join(self.coco_dir, f"loose_{annotation_set['id']}")
+        
+        folder = "loose"
+        if self.no_clip:
+            folder += "_noclip"
+        if not self.use_sam:
+            folder += "_nosam"
+        folder = f"{folder}_{annotation_set['id']}"
+        self.coco_factory.setup_directories(folder)
+        self.hm_dir = os.path.join(os.path.join(self.coco_dir, folder), "artifacts")
+        os.makedirs(self.hm_dir, exist_ok=True)
 
         counts = self.annotate_media_list(annotation_set, n_from_page=self.n_from_page, page=self.starting_page)
 
@@ -84,16 +106,30 @@ class ClipPoint2BBox(Annotator):
 
         return counts
 
-    # todo: generate images without coco file. filter number of images processed
-    # todo: store image somewhere sensible
+    def get_media_annotations_with_retry(self, media_id, base_annotation_set_id, retries=3, delay=5):
+        for attempt in range(retries):
+            try:
+                media_annotations = self.sqapi.get(
+                    f"/api/media/{media_id}/annotations/{base_annotation_set_id}").execute().json()
+                return media_annotations
+            except MaxRetryError as e:
+                print(f"Attempt {attempt + 1} failed due to MaxRetryError: {e}")
+                if attempt < retries - 1:
+                    print(f"Retrying in {delay} seconds...")
+                    time.sleep(delay)
+                else:
+                    print("All retries failed.")
+                    raise
+
     # todo: option on what to do with uncertain points - nothing, create bounding box or blank out.
     # todo: option on what image to save - None, hm, hm_bb
-    def annotate_media_list(self, annotation_set_data, page=1, results_per_page=200, n_from_page=None):
+    def annotate_media_list(self, annotation_set_data, page=1, results_per_page=50, n_from_page=None):
         """
-        Processes media items by creating a heatmap, identifying high and low confidence boxes
-        around points and adds 'dummy' boxes for points in low confidence regions, then adding
-        details to 'coco_factory' to generate coco annotation data.
+        Processes media items by creating a heatmap using CLIP, identifying high and low confidence boxes
+        around points and adds 'dummy' boxes for points in low confidence regions, refine bbox with SAM,
+        then adding details to 'coco_factory' to generate coco annotation data.
         Uses recursive get of media objects.
+        Restarts possible using starting page in config
         
         :param annotation_set_data: details of annotation set
         :param page: page number being processed
@@ -115,15 +151,16 @@ class ClipPoint2BBox(Annotator):
         n = len(media_objects) if n_from_page is None else min(n_from_page, len(media_objects))
         for m in media_objects[:n]:
             counts["media"] += 1
-            logger.info(f"\nProcessing: media item {counts['media'] + (page - 1) * n} / {num_results}")
+            logger.info(f"\nProcessing: media item {counts['media'] + (page - 1) * results_per_page} / {num_results}")
             media_url = m.get('path_best')
             media_type = m.get("media_type", {}).get("name")
             mediaobj = SQMediaObject(media_url, media_type=media_type, media_id=m.get('id'))
 
             # get media annotations. If this frame has not been observed, it will generat the annotations through the request
             base_annotation_set_id = annotation_set_data.get("parent_id") or annotation_set_data.get("id")
-            media_annotations = self.sqapi.get(
-                f"/api/media/{m.get('id')}/annotations/{base_annotation_set_id}").execute().json()
+            #media_annotations = self.sqapi.get(
+            #    f"/api/media/{m.get('id')}/annotations/{base_annotation_set_id}").execute().json()
+            media_annotations = self.get_media_annotations_with_retry(m.get('id'), base_annotation_set_id)
             points = media_annotations.get('annotations')
             counts["points"] += len(points)
 
@@ -131,17 +168,17 @@ class ClipPoint2BBox(Annotator):
                 # Get heatmap
                 img = self.get_img(mediaobj, cache_dir=self.cache_dir)             
 
-                # Convert to LAB color space
-                hsv = cv2.cvtColor(np.array(img), cv2.COLOR_BGR2HSV)
-                clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-                hsv[..., 2] = clahe.apply(hsv[..., 2])
-                img_clahe = Image.fromarray(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))
-
-                if mediaobj.url not in self.heatmap_cache:
-                    heatmap = self.clipper.generate_heatmap_from_anchors(img)
-                    self.heatmap_cache[mediaobj.url] = heatmap
-                else:
-                    heatmap = self.heatmap_cache[mediaobj.url]
+                #if mediaobj.url not in self.heatmap_cache:
+                heatmap = self.clipper.generate_heatmap_from_anchors(img,
+                    sizes=[64, 128], strides=[32, 64], # urchins, red cup
+                    #sizes=[128], strides=[64], # ob
+                    image_dir=self.hm_dir,
+                    save_patches=False,                                    
+                    #suffix=f"{self.get_image_name(mediaobj.url)[:-4]}"
+                                                                     )
+#                    self.heatmap_cache[mediaobj.url] = heatmap
+#                else:
+#                    heatmap = self.heatmap_cache[mediaobj.url]
                 img_w, img_h = heatmap.shape[:2]
     
                 # todo: if hm option save image and hm. if no coco file=> break
@@ -159,13 +196,14 @@ class ClipPoint2BBox(Annotator):
                 high_with_point, high_no_point, low_confidence_points, low_with_point = self.clipper.get_boxes_from_heatmap(
                     heatmap, xy_points,
                     threshold=self.threshold,
-                    dummy_size=32,
+                    dummy_size=self.dummy_size,
+                    use_sam=self.use_sam,
                     img=img,
                     image_dir=self.hm_dir,
                     suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
                 unknown_boxes = high_no_point
                 annotation_boxes = high_with_point + low_with_point
-                loose_crop_annotations, loose_crops = self.clipper.get_annotations_and_crops_from(img, heatmap,
+                loose_crop_annotations, loose_crops = self.clipper.get_annotations_and_crops_from(heatmap,
                                                                                                   annotation_boxes,
                                                                                                   unknown_boxes)
                 self.coco_factory.add_weak_loose_training_for_image_annotations(mediaobj, img, points,
@@ -218,90 +256,6 @@ class ClipPoint2BBox(Annotator):
         ymax = int(box[3])
 
         return [[xmin, ymin], [xmin, ymax], [xmax, ymax], [xmax, ymin], [xmin, ymin]]
-
-    def process_point(self, point, mediaobj, annotation_set_id, heatmap_patch=1):
-        # Let's create a heatmap if necssary and a crop with bbox annotation
-        img = self.get_img(mediaobj, cache_dir=self.cache_dir)
-        if mediaobj.url not in self.heatmap_cache:
-            heatmap = self.clipper.generate_heatmap_from_anchors(img,
-                                                                 suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
-            self.heatmap_cache[mediaobj.url] = heatmap
-        else:
-            heatmap = self.heatmap_cache[mediaobj.url]
-
-        logger = logging.getLogger("sqbot")
-        point_id = point.get("id")
-        plgn = point.get("data", {})
-        if plgn is not None:
-            plgn = plgn.get("polygon")
-        is_bbox = self.is_bbox(plgn)
-
-        # if already a polygon, but not a bounding box, leave it out
-        if not is_bbox and (isinstance(plgn, list) and len(plgn) >= 3):
-            return
-
-        img_array = np.array(img)
-
-        x = point.get('x')
-        y = point.get('y')
-        t = point.get('t')
-        class_id = point['annotations'][0]['label_id']
-        if class_id == self.clipper.pos_class and x is not None and y is not None:
-            x_px, y_px = int(x * img.width), int(y * img.height)
-            do_simple = False
-            if do_simple:
-                bbox, likelihood = self.clipper.clip_bbox_from_point_simple(img_array,
-                                                                            x=x_px,
-                                                                            y=y_px,
-                                                                            t=t,
-                                                                            suffix=f"{self.get_image_name(mediaobj.url)}_{x_px}_{y_px}")
-            else:
-                bbox, likelihood = self.clipper.find_local_bbox_from_heatmap(heatmap,
-                                                                             x_px,
-                                                                             y_px,
-                                                                             threshold=self.threshold,
-                                                                             suffix=f"{self.get_image_name(mediaobj.url)[:-4]}_{x_px}_{y_px}",
-                                                                             img=img_array,
-                                                                             )
-            if bbox is not None:
-                polygon = self.tensor2polygon(bbox)
-                # plgn = [[p[1]*img.width + y_px, p[0]*img.height + x_px] for p in plgn]
-                data = dict(pixels=dict(polygon=polygon, width=mediaobj.width, height=mediaobj.height))
-
-                # if annotation_set_id is the same on the point then patch it otherwise add point with annotation
-                base_annotation_set_id = self.sqapi.get(f"/api/point/{point_id}", json_data=data).execute().json()[
-                    'annotation_set_id']
-                if annotation_set_id == base_annotation_set_id:
-                    if isinstance(polygon, list) and len(polygon) > 2:
-                        try:
-                            print("patch point")
-                            # self.sqapi.patch(f"/api/point/{point_id}", json_data=data).execute()
-                        except Exception as e:
-                            logger.info(f"Error: {e}")
-                            pass
-                else:
-                    # Add a new point to supplementary set
-                    data = self.create_annotation_label_point_px(
-                        str(class_id), float(likelihood), col=x_px, row=y_px, polygon=polygon, width=mediaobj.width,
-                        height=mediaobj.height)
-                    data['annotation_set_id'] = base_annotation_set_id
-                    data['media_id'] = mediaobj.id
-                    if isinstance(data.get('annotation_label'), dict):
-                        data['annotation_label']['annotation_set_id'] = annotation_set_id
-                    print(f"data: {data}")
-                    # r = self.sqapi.post("/api/point", json_data=data).execute()
-                    print("post point")
-
-                loose_crop, other_boxes = self.clipper.large_crop_around_point(heatmap, x_px, y_px,
-                                                                               heatmap_patch_size=heatmap_patch,
-                                                                               threshold=0.6
-                                                                               )
-                if loose_crop is not None:
-                    self.coco_factory.add_weak_loose_training(mediaobj, point, bbox, polygon, loose_crop, other_boxes)
-                else:
-                    logger.info(f"ClipPoint2BBox.process_point: No suitable crop found around point {point_id}")
-            else:
-                logger.info(f"ClipPoint2BBox.process_point: No bounding box found for point {point_id}")
 
     def get_img(self, mediaobj, cache_dir=None):
         img = None
