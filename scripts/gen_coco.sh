@@ -29,4 +29,4 @@ python runbot.py models/hdoig/clip_point2bbox_bot/runbot_ob_noclip_17863.yaml --
 #python runbot.py models/hdoig/clip_point2bbox_bot/runbot_ob_nosam_17863.yaml --api_key ${api_token} --host "https://squidle.org" > stdout_nosam_17863.txt 2> stderr_nosam_17863.txt
 #python runbot.py models/hdoig/clip_point2bbox_bot/runbot_ob_17863.yaml --api_key ${api_token} --host "https://squidle.org" > stdout_17863.txt 2> stderr_17863.txt
 
-python runbot.py models/hdoig/clip_point2bbox_bot/runbot_ob_noclip_17863.yaml --api_key "55b8a63bdd5ab8244fc03fb201745a3a8f708f692bda5ed6075588e7" --host "https://squidle.org" > stdout_noclip_17863.txt 2> stderr_noclip_17863.txt
+python runbot.py models/hdoig/clip_point2bbox_bot/runbot_ob_noclip_17863.yaml --api_key ${api_token} --host "https://squidle.org" > stdout_noclip_17863.txt 2> stderr_noclip_17863.txt
