@@ -12,8 +12,8 @@ bot_parameters:                                 # parameters passed directly to 
 #  n_from_page: 1 # Default is None to process all records from page
 #  starting_page: 10
   dummy_size: 128
-  anchor_sizes: [128, 256]
-  strides: [64, 128]
+  anchor_sizes: [128]
+  strides: [64]
   pos_class: 15005
   coco_mapping: "Ophiomyxa bengalensis"
   pos_prompts: ["a photo from above of a circular disc with five curved long arms",

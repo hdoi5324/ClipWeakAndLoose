@@ -16,6 +16,8 @@ cd sam2
 pip install -e .
 cd ..
 wget -P ./models/ https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt
+
+wget -P ./models/ https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth
 ```
 
 
