@@ -10,8 +10,8 @@ bot_parameters:                                 # parameters passed directly to 
   email_results: true                          # whether to email annotation_set owner upon completion
 #  n_from_page: 1 # Default is None to process all records from page
 #  starting_page: 13
-  anchor_sizes: [64] # default [64,128]
-  strides: [32] # default [32,64]
+  anchor_sizes: [64,128] # default [64,128]
+  strides: [32,64] # default [32,64]
   dummy_size: 32 # default 32
   prob_thresh: 0.7 # default 0.7
   pos_class: 13029

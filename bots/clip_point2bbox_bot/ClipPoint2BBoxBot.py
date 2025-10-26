@@ -1,6 +1,7 @@
 import os
 import sys
 import numpy as np
+import json
 
 from PIL import Image
 import cv2
@@ -108,7 +109,8 @@ class ClipPoint2BBox(Annotator):
         os.makedirs(self.hm_dir, exist_ok=True)
 
         counts = self.annotate_media_list(annotation_set, n_from_page=self.n_from_page, page=self.starting_page)
-
+        self.split_annotation_files()
+        
         ## END CHANGE
 
         return counts
@@ -227,6 +229,51 @@ class ClipPoint2BBox(Annotator):
                 counts[k] += _counts[k]
 
         return counts
+    
+    def split_annotation_files(self):
+        """Splits the generated annotation files into cropped images, og images and erased images.
+        """
+        filename = f"{self.coco_factory.annotation_path}/instances_{self.coco_factory.split}.json"
+        if os.path.exists(filename):
+            with open(filename) as f:
+                jdata = json.load(f)
+                
+            erased_images, cropped_images = [], []
+            erased_annotations, cropped_annotations = [], []
+            for i in jdata['images']:
+                if '_erased' in i['file_name']:
+                    erased_images.append(i)
+                else:
+                    cropped_images.append(i)
+            
+            erased_image_ids = set([i['id'] for i in erased_images])
+            for a in jdata['annotations']:
+                if a['image_id'] in erased_image_ids:
+                    erased_annotations.append(a)
+                else:
+                    cropped_annotations.append(a)
+            jdata['images'] = erased_images
+            jdata['annotations'] = erased_annotations
+            new_filename = f"{filename[:-5]}_erased_only.json"
+            with open(new_filename, "w") as fp:
+                json.dump(jdata, fp)
+            print(f"{new_filename} saved!")
+            
+            jdata['images'] = cropped_images
+            jdata['annotations'] = cropped_annotations
+            new_filename = f"{filename[:-5]}_cropped_only.json"
+            with open(new_filename, "w") as fp:
+                json.dump(jdata, fp)
+            print(f"{new_filename} saved!")
+                
+            for i in erased_images:
+                i['file_name'] = i['file_name'].replace("_erased", "")
+            jdata['images'] = erased_images
+            jdata['annotations'] = erased_annotations
+            new_filename = f"{filename[:-5]}_og_only.json"
+            with open(new_filename, "w") as fp:
+                json.dump(jdata, fp) 
+            print(f"{new_filename} saved!")
 
     def get_image_name(self, url):
         img_name = os.path.split(url)
