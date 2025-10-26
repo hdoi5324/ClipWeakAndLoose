@@ -44,7 +44,8 @@ def evaluate_coco_file(dt_file, gt_file):
 
     # Run evaluation
     coco_dt = coco_gt.loadRes(coco_dt_res_file)
-    #if len(coco_gt.dataset['annotations']) != len(coco_dt.dataset['annotations']):
+    if len(coco_gt.dataset['annotations']) != len(coco_dt.dataset['annotations']):
+        print(f"ERROR: gt ann {len(coco_gt.dataset['annotations'])} does not match {len(coco_dt.dataset['annotations'])}")
     #    print(
     #        f"ERROR: Not equal: GT annotations {len(coco_gt.dataset['annotations'])}, DT annotations {len(coco_dt.dataset['annotations'])}")
     #    return None
@@ -55,34 +56,38 @@ def evaluate_coco_file(dt_file, gt_file):
 
 
 # Load ground truth and CLIP generated coco files
-gt_file = '/home/heather/phd_data/squidle_coco/squidle_ob_sparse_point_train/annotations/instances_train.json'
-#gt_file = '/home/heather/GitHub/AnnotationMapping/outputs/squidle_ob_sparse_point_train/annotations/instances_train.json'
-
-gt_file = '/home/heather/phd_data/squidle_coco/squidle_redcup_full_train_sparse/annotations/instances_train.json'
-gt_file = '/home/heather/phd_data/squidle_coco/squidle_redcup_full_train_sparsev2/annotations/instances_train.json'
-
-asi = 17711 # redcup
-#asi = 17714 # urchin
-#asi = "17863"
+species = "redcup"
 dt_dir = "/home/heather/phd_data/loose"
-#dt_dir = "/home/heather/GitHub/ClipWeakAndLoose/outputs"
+dt_dir = "/home/heather/GitHub/ClipWeakAndLoose/outputs"
+run_details = "_a64128_s3264_d64_p0.7"
+
+if species == "ob":
+    gt_file = '/home/heather/phd_data/squidle_coco/squidle_ob_sparse_point_train/annotations/instances_train.json'
+    #gt_file = '/home/heather/GitHub/AnnotationMapping/outputs/squidle_ob_sparse_point_train/annotations/instances_train.json'
+else:
+    gt_file = f'/home/heather/phd_data/squidle_coco/squidle_{species}_full_train_sparse/annotations/instances_train.json'
+
+if species == "urchin":
+    asi = 17714 # urchin
+elif species == "redcup":
+    asi = 17711 # redcup
+elif species == "ob":
+    asi = "17863"
+asi = f"{asi}{run_details}"
+
 dt_file_noclip_no_sam = f'{dt_dir}/loose_noclip_nosam_{asi}/annotations/instances_train_noclip_nosam.json'
 dt_file_noclip = f'{dt_dir}/loose_noclip_{asi}/annotations/instances_train_noclip.json'
 dt_file_nosam = f'{dt_dir}/loose_nosam_{asi}/annotations/instances_train_nosam.json'
 dt_file = f'{dt_dir}/loose_{asi}/annotations/instances_train_og_only.json'
-dt_file_trim = f'{dt_dir}/loose_{asi}/annotations/instances_train_og_only_trim.json'
-#dt_file = f'/home/heather/phd_data/loose/loose_{asi}/annotations/instances_train_og_only.json'
-
-
-#gt_file = "/home/heather/GitHub/P2BNet/TOV_mmdetection/datasets/squidle_coco/squidle_redcup_full_train/annotations/instances_train.json"
-#filename = "/home/heather/GitHub/P2BNet/TOV_mmdetection/outputs/squidle_redcup_full_train/redcup_1200_latest_pseudo_ann_1.json"
 
 
 for d in [gt_file, dt_file, dt_file_nosam, dt_file_noclip, dt_file_noclip_no_sam]:  #dt_file_noclip_no_sam, dt_file_noclip, dt_file_nosam, 
-
-    print(f"Evaluating {d}")
-    evaluate_coco_file(d, gt_file)
-    trim_file = d.replace('.json', '_trim.json')
-    if os.path.exists(trim_file):
-        print(f"Evaluating {trim_file}")
-        evaluate_coco_file(trim_file, gt_file)
+    if os.path.exists(d):
+        print(f"Evaluating {d}")
+        evaluate_coco_file(d, gt_file)
+        trim_file = d.replace('.json', '_trim.json')
+        if os.path.exists(trim_file):
+            print(f"Evaluating {trim_file}")
+            evaluate_coco_file(trim_file, gt_file)
+    else:
+        print(f"ERROR: {d} does not exist")

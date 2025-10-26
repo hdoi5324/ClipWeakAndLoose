@@ -365,9 +365,14 @@ class ClipPointFactory():
                 x, y, w, h = cv2.boundingRect(cnt)
                 # bounding_boxes.append([x,y,x+w,y+h])
                 bounding_boxes.append([y, x, y + h, x + w])
+        
+        og_num_bb = len(bounding_boxes)
         bounding_boxes = remove_small_boxes(bounding_boxes, min_size=min_size)
+        no_small_bb = len(bounding_boxes)
         bounding_boxes = remove_large_boxes(bounding_boxes, heatmap.size, max_size_ratio=max_size_ratio)
-        return bounding_boxes
+        if len(bounding_boxes) < og_num_bb:
+            logger = logging.getLogger(name="sqbot")
+            logger.info(f"Bounding box removal: {og_num_bb - no_small_bb} small or {no_small_bb - len(bounding_boxes)} large. Originally {og_num_bb}.")
         return bounding_boxes
 
 
