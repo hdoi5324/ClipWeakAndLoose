@@ -26,6 +26,11 @@ git clone --recurse-submodules https://github.com/hdoi5324/AnnotationMapping
 ```
 
 
+```
+pip install segment-anything-py
+```
+
+
 <details closed>
 <summary><b>3. (Optional) Install submodules
 

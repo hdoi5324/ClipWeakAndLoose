@@ -100,6 +100,9 @@ class ClipPoint2BBox(Annotator):
         if not self.use_sam:
             folder += "_nosam"
         folder = f"{folder}_{annotation_set['id']}"
+        as_string = "".join(map(str, self.anchor_sizes))
+        ss_string = "".join(map(str, self.strides))
+        folder = f"{folder}_a{as_string}_s{ss_string}_d{self.dummy_size}_p{self.threshold}"
         self.coco_factory.setup_directories(folder)
         self.hm_dir = os.path.join(os.path.join(self.coco_dir, folder), "artifacts")
         os.makedirs(self.hm_dir, exist_ok=True)

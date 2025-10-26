@@ -336,7 +336,7 @@ class ClipPointFactory():
             return None
         return crop
 
-    def get_bboxes_from_heatmap(self, heatmap, threshold=0.8, min_size=16, method="contours"):
+    def get_bboxes_from_heatmap(self, heatmap, threshold=0.8, min_size=16, max_size_percent=0.1, method="contours"):
         """
         Using contours find a box around high points on the heatmap using the threshold.
         :param heatmap: numpy array between 0 and 1
