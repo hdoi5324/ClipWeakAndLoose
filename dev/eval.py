@@ -56,10 +56,10 @@ def evaluate_coco_file(dt_file, gt_file):
 
 
 # Load ground truth and CLIP generated coco files
-species = "redcup"
+species = "urchin"
 dt_dir = "/home/heather/phd_data/loose"
-dt_dir = "/home/heather/GitHub/ClipWeakAndLoose/outputs"
-run_details = "_a64128_s3264_d128_p0.7"
+#dt_dir = "/home/heather/GitHub/ClipWeakAndLoose/outputs"
+run_details = "_a64128_s3264_d32_p0.7"
 
 if species == "ob":
     gt_file = '/home/heather/phd_data/squidle_coco/squidle_ob_sparse_point_train/annotations/instances_train.json'
