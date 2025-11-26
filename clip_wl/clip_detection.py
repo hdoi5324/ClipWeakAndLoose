@@ -154,7 +154,7 @@ class ClipPointFactory():
             return heatmap.numpy()
 
     def logits_per_image_from_model(self, batch_images, classes):
-        if self._clip_model_call_count > 500:
+        if self._clip_model_call_count > 10000:
             self.model, self.processor = self.get_clip_model(self.model_access_token, self.model_id, device=self.device)
             self._clip_model_call_count = 0
         with torch.no_grad():
