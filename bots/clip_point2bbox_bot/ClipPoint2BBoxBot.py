@@ -2,6 +2,7 @@ import os
 import sys
 import numpy as np
 import json
+import random
 
 from PIL import Image
 import cv2
@@ -18,12 +19,27 @@ from bots.clip_point2bbox_bot.loose_squidle_data import LooseSquidleData
 
 sys.path.append(os.path.join(os.getcwd(), './AnnotationMapping/source'))
 from coco_mapping.generate_coco_annotations import generate_coco_annotations
+from coco_mapping.squidle_connection import SquidleConnection
 
 from scipy.ndimage import label, find_objects
 
 CLIP_MODEL_ID = "openai/clip-vit-base-patch32"
 import logging
 from detectron2.utils.logger import setup_logger
+
+
+def get_background_annotations(media_id, label_ids, sqapi, label_scheme_id=7):
+    squidle_connection = SquidleConnection(api_key=sqapi.api_key, host=sqapi.host)
+    filter_list = []
+    filter_list.append(dict(name="label", op="has", val=dict(name="id", op="not_in", val=list(label_ids))))
+    filter_list.append(dict(name="annotation_set", op="has", val=dict(name="is_real_science", op="eq", val=True)) ) 
+    filter_list.append(dict(name="needs_review", op="eq", val=str(False)))
+    filter_list.append(dict(name="point", op="has", val=dict(name="has_xy", op="eq", val=True)))
+    filter_list.append(dict(name="point", op="has",val={"name":"media_id","op":"eq","val":media_id}))
+    #filter_list.append(dict(name="label", op="has",val={"name":"label_scheme_id","op":"eq","val":label_scheme_id}))
+    annotation_list = squidle_connection.recursive_get("/api/annotation", filter_list=filter_list)
+
+    return annotation_list
 
 
 class ClipPoint2BBox(Annotator):
@@ -34,6 +50,8 @@ class ClipPoint2BBox(Annotator):
                  neg_prompts: list,
                  prob_thresh: float,
                  use_sam=True,
+                 use_mask=False,
+                 use_background=0,
                  n_from_page=None,
                  starting_page=None,
                  coco_dir="./outputs",
@@ -61,6 +79,8 @@ class ClipPoint2BBox(Annotator):
         self.coco_dir = coco_dir
         self.heatmap_cache = {}
         self.use_sam = True if use_sam is None else use_sam
+        self.use_mask = False if use_mask is None else use_mask
+        self.use_background = 0 if use_background is None else use_background
         self.dummy_size = dummy_size
         self.anchor_sizes = anchor_sizes
         self.strides = strides
@@ -75,6 +95,8 @@ class ClipPoint2BBox(Annotator):
             split = "train"
         if not self.use_sam:
             split += "_nosam"
+        if self.use_background > 0:
+            split += f"_bg{self.use_background}"
         self.coco_factory = LooseSquidleData(squidle_class_id=pos_class,
                                              coco_mapping=coco_mapping,
                                              output_dir=coco_dir,
@@ -100,6 +122,8 @@ class ClipPoint2BBox(Annotator):
             folder += "_noclip"
         if not self.use_sam:
             folder += "_nosam"
+        if self.use_background > 0:
+            folder += f"_bg{self.use_background}"
         folder = f"{folder}_{annotation_set['id']}"
         as_string = "".join(map(str, self.anchor_sizes))
         ss_string = "".join(map(str, self.strides))
@@ -110,6 +134,8 @@ class ClipPoint2BBox(Annotator):
 
         counts = self.annotate_media_list(annotation_set, n_from_page=self.n_from_page, page=self.starting_page)
         self.split_annotation_files()
+        logger = logging.getLogger("sqbot")
+        logger.info(f"Processed {counts['media']} images with {counts['annotations']} annotations using {counts['points']} points and {counts['bg_points']} background points.")
         
         ## END CHANGE
 
@@ -152,7 +178,7 @@ class ClipPoint2BBox(Annotator):
         ).order_by(field="timestamp_start", direction="asc").execute().json()
         num_results = media_list.get('num_results') if n_from_page is None else n_from_page * media_list.get('total_pages')
 
-        counts = dict(media=0, points=0, annotations=0, new_points=0, new_annotations=0)
+        counts = dict(media=0, points=0, annotations=0, new_points=0, new_annotations=0, bg_points=0)
         logger = logging.getLogger("sqbot")
         logger.info(f"Refresh squidle connection {self.sqapi.connect()}")
         logger.info(f"Processing page {page} of {media_list.get('total_pages')}")
@@ -197,12 +223,27 @@ class ClipPoint2BBox(Annotator):
                     if class_id == self.clipper.pos_class and x is not None and y is not None:
                         points_to_process.append(point)
                 xy_points = [(int(point.get('x') * img_w), int(point.get('y') * img_h)) for point in points_to_process]
-    
+                
+                # Get background points
+                if self.use_background > 0:
+                    n_background = self.use_background
+                    label_ids = [self.clipper.pos_class] # not great way to get this
+                    background_ann = get_background_annotations(m['id'], label_ids, self.sqapi)
+                    len_bg_ann = len(background_ann)
+                    background_ann = random.sample(background_ann, n_background) if len_bg_ann > n_background else background_ann
+                    background_xy_points = [(int(point['point'].get('x') * img_w), int(point['point'].get('y') * img_h)) for point in background_ann]
+                    counts['bg_points'] += len(background_xy_points)
+                    logger.info(f"Using background points {background_xy_points} from {len_bg_ann} points available.")
+                else:
+                    background_xy_points = []
+                
                 high_with_point, high_no_point, low_confidence_points, low_with_point = self.clipper.get_boxes_from_heatmap(
                     heatmap, xy_points,
                     threshold=self.threshold,
+                    background_points=background_xy_points,
                     dummy_size=self.dummy_size,
                     use_sam=self.use_sam,
+                    use_mask=self.use_mask,
                     img=img,
                     image_dir=self.hm_dir,
                     suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")

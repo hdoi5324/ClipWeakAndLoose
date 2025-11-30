@@ -15,18 +15,18 @@ The images with point annotations must be the same images as in the ground truth
 """
 
 
-def evaluate_coco_file(dt_file, gt_file, results_file=False):
+def evaluate_coco_file(dt_file, gt_file, results_file='coco'):
     if not os.path.exists(dt_file):
         print(f"ERROR: {dt_file} does not exist")
         return None
     coco_gt = COCO(gt_file)
 
-    if results_file == 'coco':
+    if results_file == 'predlist':
         coco_dt_res_file = dt_file
     elif results_file == 'yolo':
         yolo_pred = json.load(open(dt_file, 'r'))
         gt_file_name_to_id = {image_data['file_name']: image_data['id'] for image_data in coco_gt.dataset['images']}
-    elif results_file == 'predlist':
+    elif results_file == 'coco':
         coco_dt = COCO(dt_file)
         # update image_id on coco_dt annotatios to match coco_gt image_id through file_name (same in both).
         remapped_coco_dt = []
@@ -66,6 +66,7 @@ species = "anemone"
 dt_dir = "/home/heather/phd_data/loose"
 dt_dir = "/home/heather/GitHub/ClipWeakAndLoose/outputs"
 run_details = "_a128256_s64128_d128_p0.7"
+#run_details = "_a64128_s3264_d64_p0.7"
 
 if species == "ob":
     gt_file = '/home/heather/phd_data/squidle_coco/squidle_ob_sparse_point_train/annotations/instances_train.json'
@@ -87,17 +88,19 @@ asi = f"{asi}{run_details}"
 
 dt_file_noclip_no_sam = f'{dt_dir}/loose_noclip_nosam_{asi}/annotations/instances_train_noclip_nosam.json'
 dt_file_noclip = f'{dt_dir}/loose_noclip_{asi}/annotations/instances_train_noclip.json'
+dt_file_noclipbgs = [f'{dt_dir}/loose_noclip_bg{i}_{asi}/annotations/instances_train_noclip_bg{i}.json' for i in [1,2,3,4,5,10]]
 dt_file_nosam = f'{dt_dir}/loose_nosam_{asi}/annotations/instances_train_nosam.json'
+dt_file_bgs = [f'{dt_dir}/loose_bg{i+1}_{asi}/annotations/instances_train_bg{i+1}.json' for i in range(5)]
 dt_file = f'{dt_dir}/loose_{asi}/annotations/instances_train_og_only.json'
-dt_file = "/home/heather/GitHub/AnnotationMapping/annotations-u352-Urchins2011ElephantRockShallow-Urchin-BBox-Detector-3spp-18107-31b337c5edf196d8b43f-dataframe_out.json"
 
-if True: # UDD stuff
+if False: # UDD stuff
+    #dt_file = "/home/heather/GitHub/AnnotationMapping/annotations-u352-Urchins2011ElephantRockShallow-Urchin-BBox-Detector-3spp-18107-31b337c5edf196d8b43f-dataframe_out.json"
     dt_file = "/home/heather/GitHub/Urchin-Detector/yolov5/runs/val/exp5/best_predictions.json"
     gt_file = "/home/heather/GitHub/Urchin-Detector/datasets/UDD/annotations/instances_test2023_remap.json"
 
-evaluate_coco_file(dt_file, gt_file)
+    evaluate_coco_file(dt_file, gt_file)
 
-for d in [gt_file, dt_file, dt_file_nosam, dt_file_noclip, dt_file_noclip_no_sam]:  #dt_file_noclip_no_sam, dt_file_noclip, dt_file_nosam, 
+for d in [gt_file, dt_file, dt_file_nosam, dt_file_noclip, dt_file_noclip_no_sam] + dt_file_bgs + dt_file_noclipbgs:  #dt_file_noclip_no_sam, dt_file_noclip, dt_file_nosam, 
     if os.path.exists(d):
         print(f"Evaluating {d}")
         evaluate_coco_file(d, gt_file)

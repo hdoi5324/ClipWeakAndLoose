@@ -170,7 +170,7 @@ class ClipPointFactory():
             self._clip_model_call_count += 1
         return score
     
-    def get_boxes_from_heatmap(self, heatmap, points, threshold, dummy_size=16, use_sam=True, img=None, suffix="",
+    def get_boxes_from_heatmap(self, heatmap, points, threshold, background_points=[], dummy_size=16, use_sam=True, use_mask=False, img=None, suffix="",
                                image_dir="./outputs"):
         """
         Using the heatmap and a list of points, returns possible bounding boxes.  High confidence for box around
@@ -215,18 +215,36 @@ class ClipPointFactory():
                 input_box = dummy_box
             else:
                 input_box = bboxes[point_box_indexes[k]]
-            input_points = np.array([points[k]])
-            input_label = np.array([1])
+            input_points = np.array([points[k]] + background_points)
+            input_label = np.array([1] + [0]*len(background_points))
             top_bbox = input_box
             if use_sam:
                 box_prompts.append(input_box)
-                with torch.no_grad():
-                    masks, scores, logits = self.sam_predictor.predict(
-                        point_coords=input_points,
-                        point_labels=input_label,
-                        box=np.array([int(i) for i in input_box]),
-                        multimask_output=True,
-                    )
+                if not use_mask:
+                    with torch.no_grad():
+                        masks, scores, logits = self.sam_predictor.predict(
+                            point_coords=input_points,
+                            point_labels=input_label,
+                            box=np.array([int(i) for i in input_box]),
+                            multimask_output=True,
+                        )
+                else:
+                    mask_prompt = (heatmap > threshold).astype(np.uint8)
+                    if mask_prompt[points[k]] == 1:
+                        labelled_mask, num_features = label(mask_prompt)
+                        patch_label = labelled_mask[points[k]]
+                        mask_prompt = (labelled_mask == patch_label).astype(np.uint8)
+                    else:
+                        mask_prompt = np.zeros_like(mask_prompt)
+                        x, y = points[k]
+                        mask_prompt[top_bbox[1]:top_bbox[3],top_bbox[0]:top_bbox[2]] = 1
+                    with torch.no_grad():
+                        masks, scores, logits = self.sam_predictor.predict(
+                            point_coords=input_points,
+                            point_labels=input_label,
+                            mask_input=mask_prompt[None, :, :],
+                            multimask_output=True,
+                        )
                 top_score = 0.0
                 found_new_box = False
                 for m_idx in range(len(masks)):
@@ -263,10 +281,14 @@ class ClipPointFactory():
                 ax[0].imshow(img, aspect='auto')
                 for x, y in points:
                     ax[0].scatter([x], [y], color='w', s=20)
+                for x, y in background_points:
+                    ax[0].scatter([x], [y], color='red', s=20)
             ax[1].imshow(heatmap.T, cmap='jet', aspect='auto')
             # _ = fig.colorbar(im1, ax=ax[1], fraction=0.046, pad=0.04)
             for x, y in points:
                 ax[1].scatter([x], [y], color='w', s=20)
+            for x, y in background_points:
+                ax[1].scatter([x], [y], color='red', s=20)
             for boxes, colour in [(high_confidence_with_point, 'blue'), (high_confidence_no_point, 'red'),
                                   (low_confidence_with_point, 'purple')]:
                 for bb in boxes:
@@ -285,6 +307,7 @@ class ClipPointFactory():
             if use_sam:
                 draw_polygons_on_image_plt(np.array(img), polygons_kept,
                                        point_prompts=points, 
+                                       bg_point_prompts=background_points, 
                                        box_prompts=box_prompts,
                                        box_colour_pairs=[(high_confidence_with_point, 'blue'), (high_confidence_no_point, 'red'),
                                   (low_confidence_with_point, 'purple')],
@@ -551,7 +574,7 @@ def draw_polygons_on_image(np_img, polygons, box_colour_pairs=[], box_prompts=[]
     print(f"Polygon drawn and image saved to {output_path}")
     del pil_img
 
-def draw_polygons_on_image_plt(np_img, polygons, box_colour_pairs=[], box_prompts=[], point_prompts=[],
+def draw_polygons_on_image_plt(np_img, polygons, box_colour_pairs=[], box_prompts=[], point_prompts=[], bg_point_prompts=[],
                            output_path="output_with_polygon.png"):
 
     # Create figure and axis
@@ -564,10 +587,11 @@ def draw_polygons_on_image_plt(np_img, polygons, box_colour_pairs=[], box_prompt
                                linewidth=1, linestyle=':')
         ax.add_patch(poly)
 
-    # Draw white stars at specified coordinates
+    # Draw white dots at specified coordinates
     for x, y in point_prompts:
         ax.scatter([x], [y], color='w', s=20)
-
+    for x, y in bg_point_prompts:
+        ax.scatter([x], [y], color='red', s=20)
     # Draw boxes
     for x0, y0, x1, y1 in box_prompts:
         rect = patches.Rectangle((x0, y0), x1 - x0, y1 - y0,
