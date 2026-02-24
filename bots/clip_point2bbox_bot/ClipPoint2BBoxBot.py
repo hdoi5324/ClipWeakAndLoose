@@ -1,6 +1,8 @@
 import os
 import sys
 import numpy as np
+import json
+import random
 
 from PIL import Image
 import cv2
@@ -17,12 +19,27 @@ from bots.clip_point2bbox_bot.loose_squidle_data import LooseSquidleData
 
 sys.path.append(os.path.join(os.getcwd(), './AnnotationMapping/source'))
 from coco_mapping.generate_coco_annotations import generate_coco_annotations
+from coco_mapping.squidle_connection import SquidleConnection
 
 from scipy.ndimage import label, find_objects
 
 CLIP_MODEL_ID = "openai/clip-vit-base-patch32"
 import logging
 from detectron2.utils.logger import setup_logger
+
+
+def get_background_annotations(media_id, label_ids, sqapi, label_scheme_id=7):
+    squidle_connection = SquidleConnection(api_key=sqapi.api_key, host=sqapi.host)
+    filter_list = []
+    filter_list.append(dict(name="label", op="has", val=dict(name="id", op="not_in", val=list(label_ids))))
+    filter_list.append(dict(name="annotation_set", op="has", val=dict(name="is_real_science", op="eq", val=True)) ) 
+    filter_list.append(dict(name="needs_review", op="eq", val=str(False)))
+    filter_list.append(dict(name="point", op="has", val=dict(name="has_xy", op="eq", val=True)))
+    filter_list.append(dict(name="point", op="has",val={"name":"media_id","op":"eq","val":media_id}))
+    #filter_list.append(dict(name="label", op="has",val={"name":"label_scheme_id","op":"eq","val":label_scheme_id}))
+    annotation_list = squidle_connection.recursive_get("/api/annotation", filter_list=filter_list)
+
+    return annotation_list
 
 
 class ClipPoint2BBox(Annotator):
@@ -33,11 +50,15 @@ class ClipPoint2BBox(Annotator):
                  neg_prompts: list,
                  prob_thresh: float,
                  use_sam=True,
+                 use_mask=False,
+                 use_background=0,
                  n_from_page=None,
                  starting_page=None,
                  coco_dir="./outputs",
                  cache_dir="./outputs/squidle_cache",
                  dummy_size=32,
+                 anchor_sizes=[64, 128],
+                 strides=[32, 64],
                  **annotator_args):
         """
         RandoBOT automated annotator
@@ -58,7 +79,11 @@ class ClipPoint2BBox(Annotator):
         self.coco_dir = coco_dir
         self.heatmap_cache = {}
         self.use_sam = True if use_sam is None else use_sam
+        self.use_mask = False if use_mask is None else use_mask
+        self.use_background = 0 if use_background is None else use_background
         self.dummy_size = dummy_size
+        self.anchor_sizes = anchor_sizes
+        self.strides = strides
         os.makedirs(self.cache_dir, exist_ok=True)
 
         self.cropped_data = []
@@ -70,6 +95,8 @@ class ClipPoint2BBox(Annotator):
             split = "train"
         if not self.use_sam:
             split += "_nosam"
+        if self.use_background > 0:
+            split += f"_bg{self.use_background}"
         self.coco_factory = LooseSquidleData(squidle_class_id=pos_class,
                                              coco_mapping=coco_mapping,
                                              output_dir=coco_dir,
@@ -95,13 +122,21 @@ class ClipPoint2BBox(Annotator):
             folder += "_noclip"
         if not self.use_sam:
             folder += "_nosam"
+        if self.use_background > 0:
+            folder += f"_bg{self.use_background}"
         folder = f"{folder}_{annotation_set['id']}"
+        as_string = "".join(map(str, self.anchor_sizes))
+        ss_string = "".join(map(str, self.strides))
+        folder = f"{folder}_a{as_string}_s{ss_string}_d{self.dummy_size}_p{self.threshold}"
         self.coco_factory.setup_directories(folder)
         self.hm_dir = os.path.join(os.path.join(self.coco_dir, folder), "artifacts")
         os.makedirs(self.hm_dir, exist_ok=True)
 
         counts = self.annotate_media_list(annotation_set, n_from_page=self.n_from_page, page=self.starting_page)
-
+        self.split_annotation_files()
+        logger = logging.getLogger("sqbot")
+        logger.info(f"Processed {counts['media']} images with {counts['annotations']} annotations using {counts['points']} points and {counts['bg_points']} background points.")
+        
         ## END CHANGE
 
         return counts
@@ -143,7 +178,7 @@ class ClipPoint2BBox(Annotator):
         ).order_by(field="timestamp_start", direction="asc").execute().json()
         num_results = media_list.get('num_results') if n_from_page is None else n_from_page * media_list.get('total_pages')
 
-        counts = dict(media=0, points=0, annotations=0, new_points=0, new_annotations=0)
+        counts = dict(media=0, points=0, annotations=0, new_points=0, new_annotations=0, bg_points=0)
         logger = logging.getLogger("sqbot")
         logger.info(f"Refresh squidle connection {self.sqapi.connect()}")
         logger.info(f"Processing page {page} of {media_list.get('total_pages')}")
@@ -156,7 +191,6 @@ class ClipPoint2BBox(Annotator):
             media_type = m.get("media_type", {}).get("name")
             mediaobj = SQMediaObject(media_url, media_type=media_type, media_id=m.get('id'))
 
-            # get media annotations. If this frame has not been observed, it will generat the annotations through the request
             base_annotation_set_id = annotation_set_data.get("parent_id") or annotation_set_data.get("id")
             #media_annotations = self.sqapi.get(
             #    f"/api/media/{m.get('id')}/annotations/{base_annotation_set_id}").execute().json()
@@ -170,15 +204,12 @@ class ClipPoint2BBox(Annotator):
 
                 #if mediaobj.url not in self.heatmap_cache:
                 heatmap = self.clipper.generate_heatmap_from_anchors(img,
-                    sizes=[64, 128], strides=[32, 64], # urchins, red cup
+                    sizes=self.anchor_sizes, strides=self.strides, # urchins, red cup
                     #sizes=[128], strides=[64], # ob
                     image_dir=self.hm_dir,
                     save_patches=False,                                    
                     #suffix=f"{self.get_image_name(mediaobj.url)[:-4]}"
                                                                      )
-#                    self.heatmap_cache[mediaobj.url] = heatmap
-#                else:
-#                    heatmap = self.heatmap_cache[mediaobj.url]
                 img_w, img_h = heatmap.shape[:2]
     
                 # todo: if hm option save image and hm. if no coco file=> break
@@ -192,12 +223,27 @@ class ClipPoint2BBox(Annotator):
                     if class_id == self.clipper.pos_class and x is not None and y is not None:
                         points_to_process.append(point)
                 xy_points = [(int(point.get('x') * img_w), int(point.get('y') * img_h)) for point in points_to_process]
-    
+                
+                # Get background points
+                if self.use_background > 0:
+                    n_background = self.use_background
+                    label_ids = [self.clipper.pos_class] # not great way to get this
+                    background_ann = get_background_annotations(m['id'], label_ids, self.sqapi)
+                    len_bg_ann = len(background_ann)
+                    background_ann = random.sample(background_ann, n_background) if len_bg_ann > n_background else background_ann
+                    background_xy_points = [(int(point['point'].get('x') * img_w), int(point['point'].get('y') * img_h)) for point in background_ann]
+                    counts['bg_points'] += len(background_xy_points)
+                    logger.info(f"Using background points {background_xy_points} from {len_bg_ann} points available.")
+                else:
+                    background_xy_points = []
+                
                 high_with_point, high_no_point, low_confidence_points, low_with_point = self.clipper.get_boxes_from_heatmap(
                     heatmap, xy_points,
                     threshold=self.threshold,
+                    background_points=background_xy_points,
                     dummy_size=self.dummy_size,
                     use_sam=self.use_sam,
+                    use_mask=self.use_mask,
                     img=img,
                     image_dir=self.hm_dir,
                     suffix=f"{self.get_image_name(mediaobj.url)[:-4]}")
@@ -224,6 +270,51 @@ class ClipPoint2BBox(Annotator):
                 counts[k] += _counts[k]
 
         return counts
+    
+    def split_annotation_files(self):
+        """Splits the generated annotation files into cropped images, og images and erased images.
+        """
+        filename = f"{self.coco_factory.annotation_path}/instances_{self.coco_factory.split}.json"
+        if os.path.exists(filename):
+            with open(filename) as f:
+                jdata = json.load(f)
+                
+            erased_images, cropped_images = [], []
+            erased_annotations, cropped_annotations = [], []
+            for i in jdata['images']:
+                if '_erased' in i['file_name']:
+                    erased_images.append(i)
+                else:
+                    cropped_images.append(i)
+            
+            erased_image_ids = set([i['id'] for i in erased_images])
+            for a in jdata['annotations']:
+                if a['image_id'] in erased_image_ids:
+                    erased_annotations.append(a)
+                else:
+                    cropped_annotations.append(a)
+            jdata['images'] = erased_images
+            jdata['annotations'] = erased_annotations
+            new_filename = f"{filename[:-5]}_erased_only.json"
+            with open(new_filename, "w") as fp:
+                json.dump(jdata, fp)
+            print(f"{new_filename} saved!")
+            
+            jdata['images'] = cropped_images
+            jdata['annotations'] = cropped_annotations
+            new_filename = f"{filename[:-5]}_cropped_only.json"
+            with open(new_filename, "w") as fp:
+                json.dump(jdata, fp)
+            print(f"{new_filename} saved!")
+                
+            for i in erased_images:
+                i['file_name'] = i['file_name'].replace("_erased", "")
+            jdata['images'] = erased_images
+            jdata['annotations'] = erased_annotations
+            new_filename = f"{filename[:-5]}_og_only.json"
+            with open(new_filename, "w") as fp:
+                json.dump(jdata, fp) 
+            print(f"{new_filename} saved!")
 
     def get_image_name(self, url):
         img_name = os.path.split(url)

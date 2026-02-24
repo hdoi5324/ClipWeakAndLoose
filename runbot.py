@@ -1,5 +1,9 @@
 import argparse
 import yaml
+import ast
+
+from collections.abc import MutableMapping
+
 import importlib
 from sqapi.request import query_filter as qf
 import os
@@ -9,22 +13,104 @@ def create_parser():
     parser = argparse.ArgumentParser(description="A script for running bots on specific models using the runbot.yaml setup")
 
     # Add some additional custom cli args not related to the model
-    parser.add_argument('cfg', help="Path to a runbot.yaml config file which contains all the parameters required to run a model", type=str)
+    parser.add_argument('--cfg', help="Path to a runbot.yaml config file which contains all the parameters required to run a model", type=str)
     parser.add_argument('--annotation_set_id', help="Process specific annotation_set", type=int)
     parser.add_argument('--user_group_id', help="Process all annotation_sets contained in a specific user_group", type=int)
     parser.add_argument('--affiliation_group_id', help="Process all annotation_sets contained in a specific Affiliation (NOTE: this may yeild unexpected results due to dataset privacy restrictions)",type=int)
     parser.add_argument('--after_date', help="Process all annotation_sets after a date YYYY-MM-DD", type=str)
     parser.add_argument('--media_count_max', help="Process annotation_sets that have less than a specific number of media objects", type=int)
-    parser.add_argument('--api_key', default=None, required=False, help="the API key for the user on that `host`. If omitted (recommended), you'll be prompted to log in.", type=str)
-    parser.add_argument('--host', default=None, required=False, help="SQ+ host", type=str)
+    parser.add_argument('--api_key', required=True, default=None, help="the API key for the user on that `host`. If omitted (recommended), you'll be prompted to log in.", type=str)
+    parser.add_argument('--host', default=None, help="SQ+ host", type=str)
 
+    parser.add_argument(
+        "opts",
+        help="Modify config options using the command-line",
+        default=None,
+        nargs=argparse.REMAINDER,
+    )
     return parser
+
+
+class ConfigDict(MutableMapping):
+    def __init__(self, initial_data=None):
+        self._data = dict(initial_data) if initial_data else {}
+
+    @classmethod
+    def from_yaml(cls, filepath):
+        with open(filepath, 'r') as f:
+            data = yaml.safe_load(f)
+        return cls(data)
+
+    def merge(self, other_config):
+        if isinstance(other_config, ConfigDict):
+            other_data = other_config._data
+        elif isinstance(other_config, dict):
+            other_data = other_config
+        else:
+            raise TypeError("Can only merge with ConfigDict or dict")
+
+        self._data = self._recursive_merge(self._data, other_data)
+
+    def _recursive_merge(self, base, update):
+        for key, value in update.items():
+            if (
+                key in base and isinstance(base[key], dict)
+                and isinstance(value, dict)
+            ):
+                base[key] = self._recursive_merge(base[key], value)
+            else:
+                base[key] = value
+        return base
+    
+
+    def merge_from_args(self, args_list):
+        for arg in args_list:
+            if '=' not in arg:
+                raise ValueError(f"Invalid argument format: {arg}")
+            key_path, value = arg.split('=', 1)
+            keys = key_path.split('.')
+            value = self._parse_value(value)
+            self._set_nested_value(keys, value)
+    
+    def _set_nested_value(self, keys, value):
+        d = self._data
+        for key in keys[:-1]:
+            if key not in d or not isinstance(d[key], dict):
+                d[key] = {}
+            d = d[key]
+        d[keys[-1]] = value
+    
+    def _parse_value(self, value):
+        try:
+            # Safely evaluate Python literals (int, float, list, bool, None, etc.)
+            return ast.literal_eval(value)
+        except (ValueError, SyntaxError):
+            # Fallback to string if parsing fails
+            return value
+
+    # Implementing MutableMapping methods
+    def __getitem__(self, key):
+        return self._data[key]
+
+    def __setitem__(self, key, value):
+        self._data[key] = value
+
+    def __delitem__(self, key):
+        del self._data[key]
+
+    def __iter__(self):
+        return iter(self._data)
+
+    def __len__(self):
+        return len(self._data)
+
+    def __repr__(self):
+        return f"ConfigDict({self._data})"
 
 
 def get_cfg(cfg_file):
     # Load YAML data from a file into a Python dictionary
-    with open(cfg_file, 'r') as file:
-        return yaml.safe_load(file)
+    return ConfigDict.from_yaml(cfg_file)
 
 
 def get_bot(cfg, modle_path, **kw):
@@ -101,8 +187,10 @@ def get_annotation_set_query(sqapi, params):
     return r
 
 
-def run_bot_model(botcfg_file, annotation_set_params, host=None, api_key=None, poll=False, **kw):
+def run_bot_model(botcfg_file, args, annotation_set_params, host=None, api_key=None, poll=False, **kw):
     cfg = get_cfg(botcfg_file)
+    cfg.merge_from_args(args.opts)
+    
     bot = get_bot(cfg, os.path.dirname(botcfg_file), host=host, api_key=api_key, **kw)
     annotation_set_parameters = cfg.get('annotation_set_parameters', {})
     annotation_set_parameters.update(annotation_set_params)
@@ -116,10 +204,10 @@ def run_bot_model(botcfg_file, annotation_set_params, host=None, api_key=None, p
 
 if __name__ == '__main__':
     parser = create_parser()
-    args = parser.parse_args()
+    args, unknown = parser.parse_known_args()
     # cfg = get_cfg(args.cfg)
 
     # Configure bot params from cfg file and override with CLI args if provided
     annotation_set_parameters = {k: v for k, v in vars(args).items() if v is not None}
 
-    run_bot_model(args.cfg, annotation_set_parameters, host=args.host, api_key=args.api_key, poll=True)
+    run_bot_model(args.cfg, args, annotation_set_parameters, host=args.host, api_key=args.api_key, poll=True)

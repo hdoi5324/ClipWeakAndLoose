@@ -6,11 +6,14 @@ model_url: null                                 # this bot just randomly picks l
 #model_file: model_final.pth                                # if this had a model, this is where it would live (for auto-download)
 label_map_file: clip_label_map_urchin.json   # the path to the label_map file (relative to this yaml file)
 bot_parameters:                                 # parameters passed directly to the bot class, in this case RandoBOT
-  prob_thresh: 0.7                             # probability threshold for submitted labels, only submitted if p > prob_thresh
   non_supplementary: false                      # creating a supplementary set (with suggestions) instead of label directly
   email_results: true                          # whether to email annotation_set owner upon completion
 #  n_from_page: 1 # Default is None to process all records from page
-#  starting_page: 13
+#  starting_page: 25
+  anchor_sizes: [64,128] # default [64,128]
+  strides: [32,64] # default [32,64]
+  dummy_size: 64 # default 32
+  prob_thresh: 0.7 # default 0.7
   pos_class: 13029
   coco_mapping: "Black Spiny Urchin"
   pos_prompts: ["a photo of a single black spiny sea urchin",

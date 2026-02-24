@@ -15,39 +15,46 @@ The images with point annotations must be the same images as in the ground truth
 """
 
 
-def evaluate_coco_file(dt_file, gt_file):
+def evaluate_coco_file(dt_file, gt_file, results_file='coco'):
     if not os.path.exists(dt_file):
         print(f"ERROR: {dt_file} does not exist")
         return None
     coco_gt = COCO(gt_file)
-    coco_dt = COCO(dt_file)
 
-    # update image_id on coco_dt annotatios to match coco_gt image_id through file_name (same in both).
-    remapped_coco_dt = []
-    gt_file_name_to_id = {image_data['file_name']: image_data['id'] for image_data in coco_gt.dataset['images']}
-    for result in coco_dt.dataset['annotations']:
-        file_name = coco_dt.imgs[result['image_id']]['file_name']
-        file_name = file_name.replace('_erased', '')
-        gt_image_id = gt_file_name_to_id.get(file_name)
-        if gt_image_id is not None:
-            r = {'image_id': gt_image_id,
-                 'score': 1.0,
-                 'category_id': result['category_id'],
-                 'bbox': result['bbox']}
-            remapped_coco_dt.append(r)
-
-    # Save CLIP bbox in list of annotations with image_ids aligned with gt
-    coco_dt_dir = os.path.dirname(dt_file)
-    coco_dt_res_file = os.path.join(coco_dt_dir, "coco_instances_results.json")
-    with open(coco_dt_res_file, "w") as fp:
-        json.dump(remapped_coco_dt, fp)
+    if results_file == 'predlist':
+        coco_dt_res_file = dt_file
+    elif results_file == 'yolo':
+        yolo_pred = json.load(open(dt_file, 'r'))
+        gt_file_name_to_id = {image_data['file_name']: image_data['id'] for image_data in coco_gt.dataset['images']}
+    elif results_file == 'coco':
+        coco_dt = COCO(dt_file)
+        # update image_id on coco_dt annotatios to match coco_gt image_id through file_name (same in both).
+        remapped_coco_dt = []
+        gt_file_name_to_id = {image_data['file_name']: image_data['id'] for image_data in coco_gt.dataset['images']}
+        for result in coco_dt.dataset['annotations']:
+            file_name = coco_dt.imgs[result['image_id']]['file_name']
+            file_name = file_name.replace('_erased', '')
+            gt_image_id = gt_file_name_to_id.get(file_name)
+            if gt_image_id is not None:
+                r = {'image_id': gt_image_id,
+                     'score': 1.0,
+                     'category_id': result['category_id'],
+                     'bbox': result['bbox']}
+                remapped_coco_dt.append(r)
+    
+        # Save CLIP bbox in list of annotations with image_ids aligned with gt
+        coco_dt_dir = os.path.dirname(dt_file)
+        coco_dt_res_file = os.path.join(coco_dt_dir, "coco_instances_results.json")
+        with open(coco_dt_res_file, "w") as fp:
+            json.dump(remapped_coco_dt, fp)
 
     # Run evaluation
     coco_dt = coco_gt.loadRes(coco_dt_res_file)
     if len(coco_gt.dataset['annotations']) != len(coco_dt.dataset['annotations']):
-        print(
-            f"ERROR: Not equal: GT annotations {len(coco_gt.dataset['annotations'])}, DT annotations {len(coco_dt.dataset['annotations'])}")
-        return None
+        print(f"ERROR: gt ann {len(coco_gt.dataset['annotations'])} does not match {len(coco_dt.dataset['annotations'])}")
+    #    print(
+    #        f"ERROR: Not equal: GT annotations {len(coco_gt.dataset['annotations'])}, DT annotations {len(coco_dt.dataset['annotations'])}")
+    #    return None
     coco_eval = COCOeval_opt(coco_gt, coco_dt, iouType='bbox')
     coco_eval.evaluate()
     coco_eval.accumulate()
@@ -55,30 +62,53 @@ def evaluate_coco_file(dt_file, gt_file):
 
 
 # Load ground truth and CLIP generated coco files
-gt_file = '/home/heather/phd_data/squidle_coco/squidle_urchin_full_train_sparse//annotations/instances_train.json'
-gt_file = '/home/heather/GitHub/AnnotationMapping/outputs/squidle_ob_sparse_point_train/annotations/instances_train.json'
-
-#gt_file = '/home/heather/phd_data/squidle_coco/squidle_redcup_full_train_sparse/annotations/instances_train.json'
-#gt_file = '/home/heather/GitHub/AnnotationMapping/outputs/squidle_redcup_full_train_sparsev2/annotations/instances_test.json'
-
-asi = 17711 # redcup
-asi = 17714 # urchin
-asi = 17863
+species = "anemone"
 dt_dir = "/home/heather/phd_data/loose"
 dt_dir = "/home/heather/GitHub/ClipWeakAndLoose/outputs"
+run_details = "_a128256_s64128_d128_p0.7"
+#run_details = "_a64128_s3264_d64_p0.7"
+
+if species == "ob":
+    gt_file = '/home/heather/phd_data/squidle_coco/squidle_ob_sparse_point_train/annotations/instances_train.json'
+    #gt_file = '/home/heather/GitHub/AnnotationMapping/outputs/squidle_ob_sparse_point_train/annotations/instances_train.json'
+elif species == "anemone":
+    gt_file = "/home/heather/phd_data/squidle_coco/squidle_anemone_sparse_point_train/annotations/instances_train.json"
+else:
+    gt_file = f'/home/heather/phd_data/squidle_coco/squidle_{species}_full_train_sparse/annotations/instances_train.json'
+
+if species == "urchin":
+    asi = 17714 # urchin
+elif species == "redcup":
+    asi = 17711 # redcup
+elif species == "ob":
+    asi = "17863"
+elif species == "anemone":
+    asi = 18051
+asi = f"{asi}{run_details}"
+
 dt_file_noclip_no_sam = f'{dt_dir}/loose_noclip_nosam_{asi}/annotations/instances_train_noclip_nosam.json'
 dt_file_noclip = f'{dt_dir}/loose_noclip_{asi}/annotations/instances_train_noclip.json'
+dt_file_noclipbgs = [f'{dt_dir}/loose_noclip_bg{i}_{asi}/annotations/instances_train_noclip_bg{i}.json' for i in [1,2,3,4,5,6,7,8,9,10, 15,20, 50]]
 dt_file_nosam = f'{dt_dir}/loose_nosam_{asi}/annotations/instances_train_nosam.json'
+dt_file_bgs = [f'{dt_dir}/loose_bg{i}_{asi}/annotations/instances_train_bg{i}.json' for i in [1,2,3,4,5,6,7,8,9,10,15, 20, 50]]
 dt_file = f'{dt_dir}/loose_{asi}/annotations/instances_train_og_only.json'
-#dt_file = f'/home/heather/phd_data/loose/loose_{asi}/annotations/instances_train_og_only.json'
 
 
-#gt_file = "/home/heather/GitHub/P2BNet/TOV_mmdetection/datasets/squidle_coco/squidle_redcup_full_train/annotations/instances_train.json"
-#filename = "/home/heather/GitHub/P2BNet/TOV_mmdetection/outputs/squidle_redcup_full_train/redcup_1200_latest_pseudo_ann_1.json"
+#evaluate_coco_file(f'{dt_dir}/loose_bg5_{asi}/annotations/instances_train_bg5.json', gt_file)
+if False: # UDD stuff
+    #dt_file = "/home/heather/GitHub/AnnotationMapping/annotations-u352-Urchins2011ElephantRockShallow-Urchin-BBox-Detector-3spp-18107-31b337c5edf196d8b43f-dataframe_out.json"
+    dt_file = "/home/heather/GitHub/Urchin-Detector/yolov5/runs/val/exp5/best_predictions.json"
+    gt_file = "/home/heather/GitHub/Urchin-Detector/datasets/UDD/annotations/instances_test2023_remap.json"
 
+    evaluate_coco_file(dt_file, gt_file)
 
-#for d in [gt_file, dt_file, dt_file_nosam, dt_file_noclip, dt_file_noclip_no_sam]:  #dt_file_noclip_no_sam, dt_file_noclip, dt_file_nosam, 
-for d in [gt_file, dt_file]: #dt_file_noclip_no_sam, dt_file_noclip, dt_file_nosam, 
-
-    print(f"Evaluating {d}")
-    evaluate_coco_file(d, gt_file)
+for d in [gt_file, dt_file, dt_file_nosam, dt_file_noclip, dt_file_noclip_no_sam] + dt_file_bgs + dt_file_noclipbgs:  #dt_file_noclip_no_sam, dt_file_noclip, dt_file_nosam, 
+    if os.path.exists(d):
+        print(f"Evaluating {d}")
+        evaluate_coco_file(d, gt_file)
+        trim_file = d.replace('.json', '_trim.json')
+        if os.path.exists(trim_file):
+            print(f"Evaluating {trim_file}")
+            evaluate_coco_file(trim_file, gt_file)
+    else:
+        print(f"ERROR: {d} does not exist")
