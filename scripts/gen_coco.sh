@@ -1,8 +1,8 @@
 #!/bin/bash
 
-api_token="55b8a63bdd5ab8244fc03fb201745a3a8f708f692bda5ed6075588e7"
+api_token=""
 echo ${api_token}
-export HF_TOKEN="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"
+export HF_TOKEN=""
 # 
 
 # VARIABLE ABLATION
