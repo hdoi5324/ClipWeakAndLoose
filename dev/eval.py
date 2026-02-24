@@ -88,11 +88,13 @@ asi = f"{asi}{run_details}"
 
 dt_file_noclip_no_sam = f'{dt_dir}/loose_noclip_nosam_{asi}/annotations/instances_train_noclip_nosam.json'
 dt_file_noclip = f'{dt_dir}/loose_noclip_{asi}/annotations/instances_train_noclip.json'
-dt_file_noclipbgs = [f'{dt_dir}/loose_noclip_bg{i}_{asi}/annotations/instances_train_noclip_bg{i}.json' for i in [1,2,3,4,5,10]]
+dt_file_noclipbgs = [f'{dt_dir}/loose_noclip_bg{i}_{asi}/annotations/instances_train_noclip_bg{i}.json' for i in [1,2,3,4,5,6,7,8,9,10, 15,20, 50]]
 dt_file_nosam = f'{dt_dir}/loose_nosam_{asi}/annotations/instances_train_nosam.json'
-dt_file_bgs = [f'{dt_dir}/loose_bg{i+1}_{asi}/annotations/instances_train_bg{i+1}.json' for i in range(5)]
+dt_file_bgs = [f'{dt_dir}/loose_bg{i}_{asi}/annotations/instances_train_bg{i}.json' for i in [1,2,3,4,5,6,7,8,9,10,15, 20, 50]]
 dt_file = f'{dt_dir}/loose_{asi}/annotations/instances_train_og_only.json'
 
+
+#evaluate_coco_file(f'{dt_dir}/loose_bg5_{asi}/annotations/instances_train_bg5.json', gt_file)
 if False: # UDD stuff
     #dt_file = "/home/heather/GitHub/AnnotationMapping/annotations-u352-Urchins2011ElephantRockShallow-Urchin-BBox-Detector-3spp-18107-31b337c5edf196d8b43f-dataframe_out.json"
     dt_file = "/home/heather/GitHub/Urchin-Detector/yolov5/runs/val/exp5/best_predictions.json"

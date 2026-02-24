@@ -54,22 +54,29 @@ export HF_TOKEN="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"
 #python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.pos_prompts="[]"  bot_parameters.use_sam=False > stdout_noclip_nosam_anemone_18051.txt 2> stderr_noclip_nosam_anemone_18051.txt
 #python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_sam=False  > stdout_nosam_anemone_18051.txt 2> stderr_nosam_anemone_18051.txt
 
+#python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.pos_prompts="[]" bot_parameters.use_background=10 > stdout_noclipbg10_anemone_18051.txt 2> stderr_noclipbg10_anemone_18051.txt
 #python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.pos_prompts="[]" bot_parameters.use_background=5 > stdout_noclipbg5_anemone_18051.txt 2> stderr_noclipbg5_anemone_18051.txt
 #python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.pos_prompts="[]" bot_parameters.use_background=4 > stdout_noclipbg4_anemone_18051.txt 2> stderr_noclipbg4_anemone_18051.txt
 #python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.pos_prompts="[]" bot_parameters.use_background=3 > stdout_noclipbg3_anemone_18051.txt 2> stderr_noclipbg3_anemone_18051.txt
 #python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.pos_prompts="[]" bot_parameters.use_background=2 > stdout_noclipbg2_anemone_18051.txt 2> stderr_noclipbg2_anemone_18051.txt
 #python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.pos_prompts="[]" bot_parameters.use_background=1 > stdout_noclipbg1_anemone_18051.txt 2> stderr_noclipbg1_anemone_18051.txt
-python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.pos_prompts="[]" bot_parameters.use_background=10 > stdout_noclipbg10_anemone_18051.txt 2> stderr_noclipbg10_anemone_18051.txt
-python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=5 bot_parameters.starting_page=3  > stdout_bg5_anemone_18051.txt 2> stderr_bg5_anemone_18051.txt
-python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=4  > stdout_bg4_anemone_18051.txt 2> stderr_bg4_anemone_18051.txt
-python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=3  > stdout_bg3_anemone_18051.txt 2> stderr_bg3_anemone_18051.txt
-python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=2  > stdout_bg2_anemone_18051.txt 2> stderr_bg2_anemone_18051.txt
-python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=1  > stdout_bg1_anemone_18051.txt 2> stderr_bg1_anemone_18051.txt
+#python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=5 > stdout_bg5_anemone_18051.txt 2> stderr_bg5_anemone_18051.txt
+#python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=4 > stdout_bg4_anemone_18051.txt 2> stderr_bg4_anemone_18051.txt
+#python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=3 > stdout_bg3_anemone_18051.txt 2> stderr_bg3_anemone_18051.txt
+#python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=2 > stdout_bg2_anemone_18051.txt 2> stderr_bg2_anemone_18051.txt
+#python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=1 > stdout_bg1_anemone_18051.txt 2> stderr_bg1_anemone_18051.txt
 
 
-#python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_urchin_17714.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=3 > stdout_bg_17714.txt 2> stderr_bg_17714.txt
-#python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_urchin_17714.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.pos_prompts="[]" bot_parameters.use_background=3 > stdout_noclipbg_17714.txt 2> stderr_noclipbg_17714.txt
 
+for num_bg in 7 8 6 9
+do
+  python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.pos_prompts="[]" bot_parameters.use_background=${num_bg} > stdout_noclipbg${num_bg}_anemone_18051.txt 2> stderr_noclipbg${num_bg}_anemone_18051.txt
+  python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=${num_bg} > stdout_bg${num_bg}_anemone_18051.txt 2> stderr_bg${num_bg}_anemone_18051.txt
+done
 
-#python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_redcup_17711.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=3  > stdout_bg_17711.txt 2> stderr_bg_17711.txt
-#python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_redcup_17711.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.pos_prompts="[]" bot_parameters.use_background=3 > stdout_noclipbg_17711.txt 2> stderr_noclipbg_17711.txt
+#for num_bg in 1 2 3 4 5 10 20 50 100
+#do
+  #python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.use_background=${num_bg} > stdout_bg${num_bg}_anemone_18051.txt 2> stderr_bg${num_bg}_anemone_18051.txt
+  #python runbot.py --cfg models/hdoig/clip_point2bbox_bot/runbot_anemone_18051.yaml --api_key ${api_token} --host "https://squidle.org" bot_parameters.pos_prompts="[]" bot_parameters.use_background=${num_bg} > stdout_noclipbg${num_bg}_anemone_18051.txt 2> stderr_noclipbg${num_bg}_anemone_18051.txt
+#done
+
