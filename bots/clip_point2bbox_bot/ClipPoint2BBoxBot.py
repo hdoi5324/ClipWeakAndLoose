@@ -45,7 +45,7 @@ class ClipPoint2BBox(Annotator):
         super().__init__(**annotator_args)
         setup_logger(name="sqbot")
         self.clipper = ClipPointFactory(pos_class, 
-                                        pos_prompts, 
+                                        pos_prompts,
                                         neg_prompts, 
                                         model_access_token=model_access_token)
 

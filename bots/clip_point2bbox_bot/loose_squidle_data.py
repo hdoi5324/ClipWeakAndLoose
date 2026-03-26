@@ -6,16 +6,15 @@ import numpy as np
 from PIL import Image
 
 from AnnotationMapping.source.coco_mapping.datasets import SourceData
-from AnnotationMapping.source.coco_mapping.squidle_data import SquidleData
 from AnnotationMapping.source.coco_mapping.utils_squidle import get_image_name
 
 logger = logging.getLogger("sqbot")
 
 
 
-class LooseSquidleData(SquidleData):    
+class LooseSquidleData(SourceData):
     def __init__(self, squidle_class_id, coco_mapping, output_dir, split='train'):
-        super(SourceData, self).__init__()
+        super().__init__()
         self.sq_id_to_cat_id = {cat: i + 1 for i, cat in enumerate([squidle_class_id])}
         self.coco_mapping_list = [coco_mapping]
         
